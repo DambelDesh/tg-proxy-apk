@@ -1247,7 +1247,7 @@ async fn cfproxy_acquire_ws(
     if single && !plain_only { domains.push(domains[0].clone()); }
     let preferred = cf_prefers_tls();
     let mut timeouts = 0usize;
-    let mut previous_mode = None;
+    let mut previous_mode: Option<bool> = None;
     let mut previous_timeout = false;
     let budget = tokio::time::sleep(Duration::from_secs(30));
     tokio::pin!(budget);
