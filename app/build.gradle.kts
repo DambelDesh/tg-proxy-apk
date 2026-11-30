@@ -12,8 +12,8 @@ android {
     defaultConfig {
         applicationId = "com.amurcanov.tgwsproxy"
         targetSdk = 35
-        versionCode = 126
-        versionName = "0.0.3-alpha"
+        versionCode = 127
+        versionName = "0.0.4-alpha"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -84,6 +84,8 @@ android {
     buildTypes {
         getByName("debug") {
             applicationIdSuffix = ".dev"
+            // Distributed CI builds use the existing test package but are not debuggable.
+            if (System.getenv("TG_PROXY_DISTRIBUTION") == "true") isDebuggable = false
         }
         getByName("release") {
             isMinifyEnabled = true

@@ -46,15 +46,51 @@ jobs:
           cargo build --locked --release --target armv7-linux-androideabi
           install -Dm755 target/aarch64-linux-android/release/libtgwsproxy.so app/src/main/jniLibs/arm64-v8a/libtgwsproxy.so
           install -Dm755 target/armv7-linux-androideabi/release/libtgwsproxy.so app/src/main/jniLibs/armeabi-v7a/libtgwsproxy.so
-      - name: Build debug APK
+      - name: Build distribution APK (existing test package)
+        env:
+          TG_PROXY_DISTRIBUTION: "true"
         run: java -classpath gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain :app:assembleUniversalDebug --no-daemon
+      - name: Sign APK with permanent key and verify certificate
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${ANDROID_KEYSTORE_BASE64:?Missing ANDROID_KEYSTORE_BASE64}"
+          : "${ANDROID_KEYSTORE_PASSWORD:?Missing ANDROID_KEYSTORE_PASSWORD}"
+          : "${ANDROID_KEY_ALIAS:?Missing ANDROID_KEY_ALIAS}"
+          ks="$(mktemp "$RUNNER_TEMP/tg-proxy-signing.XXXXXX")"
+          cert="$(mktemp "$RUNNER_TEMP/tg-proxy-cert.XXXXXX")"
+          trap 'rm -f "$ks" "$cert"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ks"
+          keytool -exportcert -keystore "$ks" -storetype PKCS12 -storepass:env ANDROID_KEYSTORE_PASSWORD -alias "$ANDROID_KEY_ALIAS" -file "$cert"
+          expected="$(sha256sum "$cert" | cut -d' ' -f1)"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          input="app/build/outputs/apk/universal/debug/app-universal-debug.apk"
+          mkdir -p dist
+          "$tools/apksigner" sign --ks "$ks" --ks-type PKCS12 --ks-key-alias "$ANDROID_KEY_ALIAS" --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEYSTORE_PASSWORD --out dist/tg-ws-proxy-0.0.4-alpha.apk "$input"
+          "$tools/apksigner" verify --verbose --print-certs dist/tg-ws-proxy-0.0.4-alpha.apk | tee dist/SIGNING-CERTIFICATE.txt
+          actual="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' dist/SIGNING-CERTIFICATE.txt)"
+          test "$actual" = "$expected"
+          "$tools/aapt" dump badging dist/tg-ws-proxy-0.0.4-alpha.apk > "$RUNNER_TEMP/tg-proxy-badging.txt"
+          grep -F "package: name='com.amurcanov.tgwsproxy.dev' versionCode='127' versionName='0.0.4-alpha'" "$RUNNER_TEMP/tg-proxy-badging.txt"
+          if grep -q '^application-debuggable' "$RUNNER_TEMP/tg-proxy-badging.txt"; then
+            echo "Distribution APK must not be debuggable."
+            exit 1
+          fi
+          (cd dist && sha256sum tg-ws-proxy-0.0.4-alpha.apk > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: tg-ws-proxy-android-0.0.3-alpha-debug
-          path: app/build/outputs/apk/universal/debug/app-universal-debug.apk
+          name: tg-ws-proxy-android-0.0.4-alpha-signed
+          path: |
+            dist/tg-ws-proxy-0.0.4-alpha.apk
+            dist/SHA256SUMS.txt
+            dist/SIGNING-CERTIFICATE.txt
           if-no-files-found: error
-
-      - name: Publish experimental prerelease
+      - name: Publish signed experimental prerelease
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -65,12 +101,9 @@ jobs:
             echo "Skipping publication of superseded commit."
             exit 0
           fi
-          tag="v0.0.3-alpha"
-          apk="app/build/outputs/apk/universal/debug/app-universal-debug.apk"
-          cp "$apk" tg-ws-proxy-0.0.3-alpha.apk
-          sha256sum tg-ws-proxy-0.0.3-alpha.apk > SHA256SUMS.txt
+          tag="v0.0.4-alpha"
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release already exists; not overwriting its APK."
           else
-            gh release create "$tag" tg-ws-proxy-0.0.3-alpha.apk SHA256SUMS.txt --target "$GITHUB_SHA" --prerelease --title "0.0.3-alpha" --notes-file CHANGELOG-0.0.3-alpha.md
+            gh release create "$tag" dist/tg-ws-proxy-0.0.4-alpha.apk dist/SHA256SUMS.txt dist/SIGNING-CERTIFICATE.txt --target "$GITHUB_SHA" --prerelease --title "0.0.4-alpha" --notes-file CHANGELOG-0.0.4-alpha.md
           fi
