@@ -395,8 +395,8 @@ class ProxyService : Service() {
         restartJob?.cancel()
         restartJob = null
         profileJob?.cancel()
-            profileJob = null
-            statsJob?.cancel()
+        profileJob = null
+        statsJob?.cancel()
         statsJob = null
         serviceScope.launch {
             updateNotification(getString(R.string.notification_stopping), force = true)
@@ -584,8 +584,8 @@ class ProxyService : Service() {
         restartJob?.cancel()
         restartJob = null
         profileJob?.cancel()
-            profileJob = null
-            statsJob?.cancel()
+        profileJob = null
+        statsJob?.cancel()
         statsJob = null
         releaseWakeLock()
         if (_isRunning.value) {

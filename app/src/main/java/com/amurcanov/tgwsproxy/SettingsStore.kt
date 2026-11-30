@@ -42,6 +42,7 @@ class SettingsStore(private val context: Context) {
         val BG_POOL = intPreferencesKey("bg_pool")
         val BG_WAKE = booleanPreferencesKey("bg_wake")
         val AUTO_UPDATE = booleanPreferencesKey("auto_update")
+        val UPDATE_REPO_MIGRATED = booleanPreferencesKey("update_repo_migrated")
         val CFPROXY_ENABLED = booleanPreferencesKey("cfproxy_enabled")
         val CUSTOM_CF_DOMAIN_ENABLED = booleanPreferencesKey("custom_cf_domain_enabled")
         val CUSTOM_CF_DOMAIN = stringPreferencesKey("custom_cf_domain")
@@ -196,6 +197,14 @@ class SettingsStore(private val context: Context) {
 
     suspend fun migrateLegacyDefaults() {
         context.dataStore.edit {
+            if (it[Keys.UPDATE_REPO_MIGRATED] != true) {
+                it.remove(Keys.UPDATE_LAST_CHECK_AT)
+                it.remove(Keys.UPDATE_LATEST_VERSION)
+                it.remove(Keys.UPDATE_LAST_ERROR)
+                it.remove(Keys.UPDATE_POSTPONE_UNTIL)
+                it.remove(Keys.UPDATE_POSTPONE_VERSION)
+                it[Keys.UPDATE_REPO_MIGRATED] = true
+            }
             if (it[Keys.DIRECT_DC_DEFAULTS_V2_MIGRATED] == true) return@edit
 
             val dc2 = it[Keys.DC2].orEmpty().trim()
