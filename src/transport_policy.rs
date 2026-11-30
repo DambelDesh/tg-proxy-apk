@@ -11,9 +11,16 @@ pub struct TransportPolicy {
     tls_ok: u64,
     plain_ok: u64,
     until: HashMap<(String, bool), Instant>,
+    latency: HashMap<String, u64>,
 }
 
 impl TransportPolicy {
+    pub fn route_score(&self, domain: &str) -> u64 { self.latency.get(domain).copied().unwrap_or(1000) }
+    pub fn record_latency(&mut self, domain: &str, duration: Duration) {
+        let ms = duration.as_millis().min(30_000) as u64;
+        let old = self.latency.entry(domain.to_owned()).or_insert(ms);
+        *old = (*old * 3 + ms) / 4;
+    }
     pub fn prefers_tls(&self) -> bool { self.tls_ok >= self.plain_ok }
 
     pub fn available(&self, domain: &str, tls: bool, now: Instant) -> bool {
@@ -42,6 +49,14 @@ impl TransportPolicy {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn route_latency_smoothed() {
+        let mut p = TransportPolicy::default();
+        p.record_latency("a.test", Duration::from_millis(100));
+        p.record_latency("a.test", Duration::from_millis(300));
+        assert_eq!(p.route_score("a.test"), 150);
+        assert_eq!(p.route_score("unknown"), 1000);
+    }
     #[test]
     fn initially_tls_and_learns_from_successes() {
         let mut p = TransportPolicy::default();

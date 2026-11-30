@@ -12,8 +12,8 @@ android {
     defaultConfig {
         applicationId = "com.amurcanov.tgwsproxy"
         targetSdk = 35
-        versionCode = 124
-        versionName = "1.2.4-alpha01"
+        versionCode = 125
+        versionName = "0.0.2-alpha"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -145,7 +145,7 @@ dependencies {
 
     // JNA for easy C-shared library calls
     implementation("net.java.dev.jna:jna:5.14.0@aar")
-    debugImplementation("com.squareup.leakcanary:leakcanary-android:2.14")
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.appcompat:appcompat:1.6.1")
 }

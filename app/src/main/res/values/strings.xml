@@ -127,4 +127,20 @@
     <string name="interval_never">Never</string>
     <string name="interval_hours">%1$d h</string>
     <string name="port_is_not_available">Port %1$d is in use, please try another one</string>
+    <string name="alpha_auto_pool">Auto</string>
+    <string name="alpha_auto_update">Automatic updates</string>
+    <string name="alpha_auto_update_hint">Check stable GitHub releases. Install test APKs manually.</string>
+    <string name="alpha_background">Advanced background settings</string>
+    <string name="alpha_performance">Performance</string>
+    <string name="alpha_balanced">Balanced</string>
+    <string name="alpha_saving">Battery saver</string>
+    <string name="alpha_custom">Custom</string>
+    <string name="alpha_stats">Background statistics (sec., 3–600)</string>
+    <string name="alpha_notification">Notification (sec., 3–600)</string>
+    <string name="alpha_pool_check">Pool check (sec., 5–120)</string>
+    <string name="alpha_wake">Continuous WakeLock</string>
+    <string name="alpha_apply">Apply</string>
+    <string name="alpha_background_hint">Without a continuous WakeLock Android may restrict background connections. Check message delivery.</string>
+    <string name="alpha_author">App author</string>
+    <string name="alpha_basis">App foundation</string>
 </resources>

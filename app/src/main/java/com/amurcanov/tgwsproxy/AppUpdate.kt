@@ -10,14 +10,14 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 const val UPDATE_CHECK_NEVER = -1
-const val DEFAULT_UPDATE_CHECK_INTERVAL_HOURS = 12
+const val DEFAULT_UPDATE_CHECK_INTERVAL_HOURS = 24
 private const val UPDATE_LOG_TAG = "TgWsProxy"
-private const val GITHUB_RELEASES_URL = "https://api.github.com/repos/amurcanov/tg-ws-proxy-android/releases?per_page=30"
-private const val GITHUB_LATEST_RELEASE_URL = "https://api.github.com/repos/amurcanov/tg-ws-proxy-android/releases/latest"
-private const val GITHUB_LATEST_RELEASE_WEB_URL = "https://github.com/amurcanov/tg-ws-proxy-android/releases/latest"
-private const val GITHUB_RELEASE_TAG_URL_PREFIX = "https://github.com/amurcanov/tg-ws-proxy-android/releases/tag/"
-private const val GITHUB_TAGS_URL = "https://api.github.com/repos/amurcanov/tg-ws-proxy-android/tags?per_page=100"
-private const val GITHUB_TAG_TREE_URL_PREFIX = "https://github.com/amurcanov/tg-ws-proxy-android/tree/"
+private const val GITHUB_RELEASES_URL = "https://api.github.com/repos/DambelDesh/tg-proxy-apk/releases?per_page=30"
+private const val GITHUB_LATEST_RELEASE_URL = "https://api.github.com/repos/DambelDesh/tg-proxy-apk/releases/latest"
+private const val GITHUB_LATEST_RELEASE_WEB_URL = "https://github.com/DambelDesh/tg-proxy-apk/releases/latest"
+private const val GITHUB_RELEASE_TAG_URL_PREFIX = "https://github.com/DambelDesh/tg-proxy-apk/releases/tag/"
+private const val GITHUB_TAGS_URL = "https://api.github.com/repos/DambelDesh/tg-proxy-apk/tags?per_page=100"
+private const val GITHUB_TAG_TREE_URL_PREFIX = "https://github.com/DambelDesh/tg-proxy-apk/tree/"
 private const val GITHUB_API_RATE_LIMIT_FALLBACK_MS = 30L * 60L * 1000L
 private val VERSION_NUMBER_REGEX = Regex("\\d+(?:\\.\\d+)*")
 @Volatile
@@ -59,17 +59,9 @@ const val UPDATE_DIALOG_ACTION_POSTPONED = "postponed"
 const val UPDATE_DIALOG_ACTION_UPDATE = "update"
 
 suspend fun fetchLatestReleaseInfo(localVersion: String? = null): AppReleaseInfo? = withContext(Dispatchers.IO) {
-    val latestRelease = fetchReleaseFromLatestWebRedirect()
-        ?: fetchReleaseFromLatestEndpoint()
-        ?: fetchLatestStableReleaseFromList()
-    val latestTag = fetchLatestTagFromList()
+    // Only stable releases are eligible for automatic updates, never tags or alpha builds.
+    fetchLatestStableReleaseFromList() ?: fetchReleaseFromLatestEndpoint()
 
-    when {
-        latestRelease == null -> latestTag
-        latestTag == null -> latestRelease
-        isNewerVersion(latestRelease.versionTag, latestTag.versionTag) -> latestTag
-        else -> latestRelease
-    }
 }
 
 fun isNewerVersion(local: String, remote: String): Boolean {
@@ -86,7 +78,7 @@ fun isNewerVersion(local: String, remote: String): Boolean {
         if (r < l) return false
     }
 
-    return false
+    return local.contains("-", ignoreCase = true) && !remote.contains("-")
 }
 
 private fun fetchLatestStableReleaseFromList(): AppReleaseInfo? {
@@ -149,7 +141,7 @@ private fun fetchReleaseFromLatestEndpoint(): AppReleaseInfo? {
         return null
     }
 
-    return json.toAppReleaseInfo()
+    return if (json.optBoolean("draft") || json.optBoolean("prerelease")) null else json.toAppReleaseInfo()
 }
 
 private fun fetchReleaseFromLatestWebRedirect(): AppReleaseInfo? {

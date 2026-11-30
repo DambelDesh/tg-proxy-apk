@@ -1,0 +1,29 @@
+package com.amurcanov.tgwsproxy
+
+import android.content.Context
+import androidx.work.*
+import kotlinx.coroutines.flow.first
+import java.util.concurrent.TimeUnit
+
+class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val store = SettingsStore(applicationContext)
+        if (!store.autoUpdate.first()) return Result.success()
+        val previous = store.updateLastCheckAt.first()
+        if (System.currentTimeMillis() - previous < 23L * 60 * 60 * 1000) return Result.success()
+        val release = fetchLatestReleaseInfo(BuildConfig.VERSION_NAME) ?: return Result.retry()
+        store.saveUpdateState(System.currentTimeMillis(), release.versionTag, "")
+        return Result.success()
+    }
+    companion object {
+        private const val NAME = "stable-release-check"
+        fun schedule(context: Context, enabled: Boolean) {
+            val manager = WorkManager.getInstance(context)
+            if (!enabled) { manager.cancelUniqueWork(NAME); return }
+            val work = PeriodicWorkRequestBuilder<UpdateWorker>(24, TimeUnit.HOURS)
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .build()
+            manager.enqueueUniquePeriodicWork(NAME, ExistingPeriodicWorkPolicy.KEEP, work)
+        }
+    }
+}

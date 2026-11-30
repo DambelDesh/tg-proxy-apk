@@ -36,6 +36,12 @@ class SettingsStore(private val context: Context) {
         val PORT = stringPreferencesKey("port")
         val BIND_IP = stringPreferencesKey("bind_ip")
         val POOL_SIZE = intPreferencesKey("pool_size")
+        val BG_MODE = stringPreferencesKey("bg_mode")
+        val BG_STATS = intPreferencesKey("bg_stats")
+        val BG_NOTIFICATION = intPreferencesKey("bg_notification")
+        val BG_POOL = intPreferencesKey("bg_pool")
+        val BG_WAKE = booleanPreferencesKey("bg_wake")
+        val AUTO_UPDATE = booleanPreferencesKey("auto_update")
         val CFPROXY_ENABLED = booleanPreferencesKey("cfproxy_enabled")
         val CUSTOM_CF_DOMAIN_ENABLED = booleanPreferencesKey("custom_cf_domain_enabled")
         val CUSTOM_CF_DOMAIN = stringPreferencesKey("custom_cf_domain")
@@ -81,7 +87,7 @@ class SettingsStore(private val context: Context) {
     val dc203m: Flow<String> = context.dataStore.data.map { it[stringPreferencesKey("dc203m")] ?: "" }
     val port: Flow<String> = context.dataStore.data.map { it[Keys.PORT] ?: "1443" }
     val bindIp: Flow<String> = context.dataStore.data.map { it[Keys.BIND_IP] ?: "127.0.0.1" }
-    val poolSize: Flow<Int> = context.dataStore.data.map { it[Keys.POOL_SIZE] ?: 4 }
+    val poolSize: Flow<Int> = context.dataStore.data.map { it[Keys.POOL_SIZE] ?: -1 }
     val cfproxyEnabled: Flow<Boolean> = context.dataStore.data.map { it[Keys.CFPROXY_ENABLED] ?: true }
     val customCfDomainEnabled: Flow<Boolean> = context.dataStore.data.map { it[Keys.CUSTOM_CF_DOMAIN_ENABLED] ?: false }
     val customCfDomain: Flow<String> = context.dataStore.data.map { it[Keys.CUSTOM_CF_DOMAIN] ?: "" }
@@ -105,6 +111,25 @@ class SettingsStore(private val context: Context) {
     val updateDialogLastActionVersion: Flow<String> = context.dataStore.data.map { it[Keys.UPDATE_DIALOG_LAST_ACTION_VERSION] ?: "" }
     val updateDialogLastAction: Flow<String> = context.dataStore.data.map { it[Keys.UPDATE_DIALOG_LAST_ACTION] ?: "" }
     val updateDialogLastActionAt: Flow<Long> = context.dataStore.data.map { it[Keys.UPDATE_DIALOG_LAST_ACTION_AT] ?: 0L }
+
+    val backgroundProfile: Flow<BackgroundProfile> = context.dataStore.data.map {
+        BackgroundProfile(it[Keys.BG_MODE] ?: "balanced", it[Keys.BG_STATS] ?: 60,
+            it[Keys.BG_NOTIFICATION] ?: 60, it[Keys.BG_POOL] ?: 30, it[Keys.BG_WAKE] ?: false)
+    }
+    val autoUpdate: Flow<Boolean> = context.dataStore.data.map { it[Keys.AUTO_UPDATE] ?: true }
+    suspend fun saveAutoUpdate(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_UPDATE] = enabled }
+        UpdateWorker.schedule(context, enabled)
+    }
+    suspend fun saveBackgroundProfile(profile: BackgroundProfile) {
+        context.dataStore.edit {
+            it[Keys.BG_MODE] = profile.mode
+            it[Keys.BG_STATS] = profile.stats.coerceIn(3, 600)
+            it[Keys.BG_NOTIFICATION] = profile.notification.coerceIn(3, 600)
+            it[Keys.BG_POOL] = profile.poolCheck.coerceIn(5, 120)
+            it[Keys.BG_WAKE] = profile.keepAwake
+        }
+    }
 
     suspend fun saveSecretKey(key: String) {
         context.dataStore.edit { it[Keys.SECRET_KEY] = key }

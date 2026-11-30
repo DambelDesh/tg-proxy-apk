@@ -127,4 +127,20 @@
     <string name="interval_never">Никогда</string>
     <string name="interval_hours">%1$d ч</string>
     <string name="port_is_not_available">"Порт %1$d используется, пожалуйста попробуйте другой "</string>
+    <string name="alpha_auto_pool">Авто</string>
+    <string name="alpha_auto_update">Автоматическое обновление</string>
+    <string name="alpha_auto_update_hint">Проверять стабильные релизы на GitHub. Установка тестовых APK вручную.</string>
+    <string name="alpha_background">Расширенные настройки фоновой работы</string>
+    <string name="alpha_performance">Производительный</string>
+    <string name="alpha_balanced">Сбалансированный</string>
+    <string name="alpha_saving">Энергосберегающий</string>
+    <string name="alpha_custom">Пользовательский</string>
+    <string name="alpha_stats">Статистика в фоне (сек., 3–600)</string>
+    <string name="alpha_notification">Уведомления (сек., 3–600)</string>
+    <string name="alpha_pool_check">Проверка пула (сек., 5–120)</string>
+    <string name="alpha_wake">Постоянный WakeLock</string>
+    <string name="alpha_apply">Применить</string>
+    <string name="alpha_background_hint">Без постоянного WakeLock Android может ограничить фоновые соединения. Проверьте получение сообщений.</string>
+    <string name="alpha_author">Автор приложения</string>
+    <string name="alpha_basis">Основа приложения</string>
 </resources>

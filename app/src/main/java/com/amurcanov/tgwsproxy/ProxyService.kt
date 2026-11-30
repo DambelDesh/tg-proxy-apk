@@ -10,6 +10,13 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.app.ActivityManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkRequest
+import android.net.NetworkCapabilities
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collectLatest
 import android.util.Log
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
@@ -24,6 +31,55 @@ import java.net.ServerSocket
 class ProxyService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
+    private var profileJob: Job? = null
+    @Volatile private var profile = BackgroundProfile()
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var lastNetwork: Network? = null
+    private var lastAvailable: Boolean? = null
+    private var wakeStartedAt = 0L
+    private var wakeTotalMs = 0L
+
+    @Synchronized private fun syncNetwork() {
+        val manager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        @Suppress("DEPRECATION")
+        val available = manager.activeNetworkInfo?.isConnected == true
+        val network = if (Build.VERSION.SDK_INT >= 23) manager.activeNetwork else null
+        val changed = lastNetwork != network || lastAvailable != available
+        lastNetwork = network
+        lastAvailable = available
+        if (changed) {
+            try { NativeProxy.setNetworkState(available, true) }
+            catch (e: Throwable) { Log.w(TAG, "Network state unavailable", e) }
+            Log.i(TAG, "Network changed: available=$available")
+        }
+    }
+    private fun observeNetwork() {
+        val manager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = syncNetwork()
+            override fun onLost(network: Network) = syncNetwork()
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = syncNetwork()
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 24) manager.registerDefaultNetworkCallback(callback)
+            else manager.registerNetworkCallback(NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(), callback)
+            networkCallback = callback
+            syncNetwork()
+        } catch (e: Exception) { Log.w(TAG, "Network monitoring unavailable", e) }
+    }
+    private fun logPreviousExit() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                val am = getSystemService(ACTIVITY_SERVICE) as ActivityManager
+                val info = am.getHistoricalProcessExitReasons(packageName, 0, 1).firstOrNull() ?: return
+                val prefs = getSharedPreferences("exit_diagnostics", MODE_PRIVATE)
+                if (prefs.getLong("last", 0) != info.timestamp) {
+                    prefs.edit().putLong("last", info.timestamp).putInt("reason", info.reason).apply()
+                    Log.w(TAG, "Previous process exit: reason=${info.reason}, status=${info.status}, time=${info.timestamp}")
+                }
+            } catch (e: Exception) { Log.w(TAG, "Exit diagnostics unavailable", e) }
+        }
+    }
     private var statsJob: Job? = null
     private var restartJob: Job? = null
     private var lastNotificationContent: String = ""
@@ -78,6 +134,8 @@ class ProxyService : Service() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        logPreviousExit()
+        observeNetwork()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -160,7 +218,6 @@ class ProxyService : Service() {
             startForeground(NOTIFICATION_ID, notification)
         }
 
-        acquireWakeLock()
         stopInProgress = false
         
         // Start Go proxy in a separate thread with error handling
@@ -177,6 +234,8 @@ class ProxyService : Service() {
             }
 
             try {
+                val initial = runBlocking { SettingsStore(this@ProxyService).backgroundProfile.first() }.effective()
+                NativeProxy.setPoolCheckSeconds(initial.poolCheck)
                 NativeProxy.setPoolSize(poolSize)
                 NativeProxy.setCfProxyCacheDir(cacheDir.absolutePath)
                 NativeProxy.setCfProxyConfig(cfEnabled, cfPriority, cfDomain)
@@ -214,19 +273,28 @@ class ProxyService : Service() {
                     // Don't stop — it might start slightly later; let the user decide
         // Stats updater. Notification updates are throttled so the system keeps
         // a stable foreground entry instead of constantly reordering it.
-        statsJob = serviceScope.launch {
-            // WakeLock refresh sub-job: re-acquire before system timeout
-            launch {
-                while (isActive) {
-                    delay(WAKELOCK_REFRESH_MS.milliseconds)
-                    refreshWakeLock()
+        profileJob?.cancel()
+        profileJob = serviceScope.launch {
+            SettingsStore(this@ProxyService).backgroundProfile.collectLatest { saved ->
+                profile = saved.effective()
+                NativeProxy.setPoolCheckSeconds(profile.poolCheck)
+                releaseWakeLock()
+                if (profile.keepAwake) {
+                    acquireWakeLock()
+                    while (isActive) {
+                        delay(WAKELOCK_REFRESH_MS)
+                        refreshWakeLock()
+                    }
                 }
             }
-
+        }
+        statsJob = serviceScope.launch {
             while (isActive) {
-                delay(STATS_UPDATE_MS.milliseconds)
+                delay(if (BackgroundRuntime.activityVisible) STATS_UPDATE_MS else profile.stats * 1000L)
                 if (_isRunning.value && !stopInProgress) {
                     try {
+                        val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+                        if (Build.VERSION.SDK_INT >= 24 && !manager.areNotificationsEnabled()) continue
                         val rawStats = NativeProxy.getStats() ?: continue
                         val upRaw = extractStat(rawStats, "up=")
                         val downRaw = extractStat(rawStats, "down=")
@@ -248,7 +316,7 @@ class ProxyService : Service() {
         val now = System.currentTimeMillis()
         if (!force) {
             if (content == lastNotificationContent) return
-            if (lastNotificationAtMs != 0L && now - lastNotificationAtMs < NOTIFICATION_MIN_UPDATE_MS) return
+            if (lastNotificationAtMs != 0L && now - lastNotificationAtMs < profile.notification * 1000L) return
         }
 
         lastNotificationContent = content
@@ -272,6 +340,8 @@ class ProxyService : Service() {
             Log.i(TAG, "Restarting proxy from notification")
             updateNotification(getString(R.string.notification_restarting), force = true)
 
+            profileJob?.cancel()
+            profileJob = null
             statsJob?.cancel()
             statsJob = null
 
@@ -324,7 +394,9 @@ class ProxyService : Service() {
         stopInProgress = true
         restartJob?.cancel()
         restartJob = null
-        statsJob?.cancel()
+        profileJob?.cancel()
+            profileJob = null
+            statsJob?.cancel()
         statsJob = null
         serviceScope.launch {
             updateNotification(getString(R.string.notification_stopping), force = true)
@@ -380,7 +452,7 @@ class ProxyService : Service() {
         }
     }
 
-    private fun acquireWakeLock() {
+    @Synchronized private fun acquireWakeLock() {
         try {
             val powerManager = getSystemService(POWER_SERVICE) as PowerManager
             wakeLock = powerManager.newWakeLock(
@@ -390,6 +462,7 @@ class ProxyService : Service() {
                 // Acquire with timeout. System may ignore indefinite wakelocks.
                 acquire(WAKELOCK_TIMEOUT_MS)
             }
+            wakeStartedAt = android.os.SystemClock.elapsedRealtime()
             Log.d(TAG, "WakeLock acquired (${WAKELOCK_TIMEOUT_MS / 60000}min)")
         } catch (e: Exception) {
             Log.w(TAG, "Failed to acquire WakeLock", e)
@@ -399,8 +472,9 @@ class ProxyService : Service() {
     /**
      * Periodically refresh wakelock to prevent system from expiring it.
      */
-    private fun refreshWakeLock() {
+    @Synchronized private fun refreshWakeLock() {
         try {
+            releaseWakeLock()
             wakeLock?.let {
                 if (it.isHeld) {
                     it.release()
@@ -413,13 +487,19 @@ class ProxyService : Service() {
             ).apply {
                 acquire(WAKELOCK_TIMEOUT_MS)
             }
+            wakeStartedAt = android.os.SystemClock.elapsedRealtime()
             Log.d(TAG, "WakeLock refreshed")
         } catch (e: Exception) {
             Log.w(TAG, "Failed to refresh WakeLock", e)
         }
     }
 
-    private fun releaseWakeLock() {
+    @Synchronized private fun releaseWakeLock() {
+        if (wakeStartedAt != 0L) {
+            wakeTotalMs += android.os.SystemClock.elapsedRealtime() - wakeStartedAt
+            wakeStartedAt = 0L
+            Log.i(TAG, "WakeLock total ms=$wakeTotalMs")
+        }
         try {
             wakeLock?.let {
                 if (it.isHeld) {
@@ -503,12 +583,16 @@ class ProxyService : Service() {
     override fun onDestroy() {
         restartJob?.cancel()
         restartJob = null
-        statsJob?.cancel()
+        profileJob?.cancel()
+            profileJob = null
+            statsJob?.cancel()
         statsJob = null
         releaseWakeLock()
         if (_isRunning.value) {
             updateRunningState(false)
         }
+        networkCallback?.let { try { (getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager).unregisterNetworkCallback(it) } catch (_: Exception) {} }
+        networkCallback = null
         serviceScope.cancel()
         super.onDestroy()
     }

@@ -96,6 +96,15 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestPermission()
     ) {}
 
+    override fun onStart() {
+        super.onStart()
+        BackgroundRuntime.activityVisible = true
+    }
+    override fun onStop() {
+        BackgroundRuntime.activityVisible = false
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -179,7 +188,10 @@ fun MainContent(settingsStore: SettingsStore) {
     val updateCheckIntervalHours by settingsStore.updateCheckIntervalHours.collectAsStateWithLifecycle(
         initialValue = UPDATE_CHECK_NEVER
     )
+    val autoUpdate by settingsStore.autoUpdate.collectAsStateWithLifecycle(initialValue = true)
+    val cachedUpdateVersion by settingsStore.updateLatestVersion.collectAsStateWithLifecycle(initialValue = "")
     val updateLastCheckAt by settingsStore.updateLastCheckAt.collectAsStateWithLifecycle(initialValue = 0L)
+    LaunchedEffect(autoUpdate) { UpdateWorker.schedule(context, autoUpdate) }
     var pendingRelease by remember { mutableStateOf<AppReleaseInfo?>(null) }
     val currentVersion = remember { "v${BuildConfig.VERSION_NAME.removePrefix("v")}" }
     val currentUpdatePostponeUntil by rememberUpdatedState(updatePostponeUntil)
@@ -198,8 +210,8 @@ fun MainContent(settingsStore: SettingsStore) {
         onDispose { LogManager.stopListening() }
     }
 
-    LaunchedEffect(updateCheckIntervalHours, updateLastCheckAt) {
-        if (updateCheckIntervalHours == UPDATE_CHECK_NEVER) return@LaunchedEffect
+    LaunchedEffect(autoUpdate, updateCheckIntervalHours, updateLastCheckAt) {
+        if (!autoUpdate || updateCheckIntervalHours == UPDATE_CHECK_NEVER) return@LaunchedEffect
 
         val intervalMillis = updateIntervalHoursToMillis(updateCheckIntervalHours)
             ?: updateIntervalHoursToMillis(DEFAULT_UPDATE_CHECK_INTERVAL_HOURS)
@@ -238,6 +250,13 @@ fun MainContent(settingsStore: SettingsStore) {
                 settingsStore.saveUpdateDialogShown(release.versionTag, checkedAt)
                 pendingRelease = release
             }
+        }
+    }
+
+    LaunchedEffect(autoUpdate, cachedUpdateVersion) {
+        if (autoUpdate && cachedUpdateVersion.isNotBlank() && isNewerVersion(currentVersion, cachedUpdateVersion) &&
+            !(currentUpdatePostponeVersion == cachedUpdateVersion && System.currentTimeMillis() < currentUpdatePostponeUntil)) {
+            pendingRelease = AppReleaseInfo(cachedUpdateVersion, "https://github.com/DambelDesh/tg-proxy-apk/releases/latest", RemoteVersionSource.Release)
         }
     }
 
@@ -630,7 +649,8 @@ object LogManager {
             launch {
                 val pendingBatch = mutableListOf<LogEntry>()
                 while (isActive) {
-                    // Drain the channel (non-blocking)
+                    // Suspend when idle; no periodic empty-queue polling.
+                    pendingBatch.add(logChannel.receive())
                     var received = logChannel.tryReceive()
                     while (received.isSuccess) {
                         pendingBatch.add(received.getOrThrow())
@@ -650,6 +670,7 @@ object LogManager {
             }
 
             readerJob.join()
+            coroutineContext.cancelChildren()
         }
     }
 

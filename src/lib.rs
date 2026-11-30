@@ -186,6 +186,7 @@ pub extern "C" fn StopProxy() -> c_int {
 #[unsafe(no_mangle)]
 pub extern "C" fn SetPoolSize(size: c_int) {
     // Оригинал: pool_size = max(0, N); 0 отключает преконнект пула.
+    POOL_AUTO.store(size == -1, Ordering::Relaxed);
     let mut n = size;
     if n < 0 {
         n = 0;
@@ -194,6 +195,17 @@ pub extern "C" fn SetPoolSize(size: c_int) {
         n = 16;
     }
     POOL_SIZE.store(n, Ordering::Relaxed);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn SetPoolCheckSeconds(seconds: c_int) {
+    POOL_CHECK_SECONDS.store(seconds.clamp(5, 120), Ordering::Relaxed);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn SetNetworkState(available: c_int, changed: c_int) {
+    NETWORK_AVAILABLE.store(available != 0, Ordering::Relaxed);
+    if changed != 0 { cfproxy::reset_cf_transport_policy(); }
 }
 
 #[unsafe(no_mangle)]

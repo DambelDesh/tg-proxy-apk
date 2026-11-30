@@ -78,6 +78,18 @@ pub static RECV_BUF: AtomicI32 = AtomicI32::new(DEFAULT_RECV_BUF as i32);
 pub static SEND_BUF: AtomicI32 = AtomicI32::new(DEFAULT_SEND_BUF as i32);
 pub static BUFFER_SIZE: AtomicI32 = AtomicI32::new(256 * 1024);
 pub static POOL_SIZE: AtomicI32 = AtomicI32::new(DEFAULT_POOL_SZ);
+pub static POOL_AUTO: AtomicBool = AtomicBool::new(false);
+pub static POOL_CHECK_SECONDS: AtomicI32 = AtomicI32::new(30);
+pub static NETWORK_AVAILABLE: AtomicBool = AtomicBool::new(true);
+pub fn effective_pool_size() -> i32 {
+    if !POOL_AUTO.load(Ordering::Relaxed) { return POOL_SIZE.load(Ordering::Relaxed); }
+    match STATS.connections_active.load(Ordering::Relaxed) {
+        0..=2 => 1,
+        3..=5 => 2,
+        6..=9 => 4,
+        _ => 6,
+    }
+}
 pub static LOG_VERBOSE: AtomicBool = AtomicBool::new(false);
 // proxy/config.py::ProxyConfig — мобильные эквиваленты
 // Match upstream: TLS preferred, with automatic CF WebSocket fallback.

@@ -230,7 +230,7 @@ impl WsPool {
             return;
         }
         // pool_size <= 0 — преконнект отключён (как pool_size=0 в оригинале).
-        if POOL_SIZE.load(Ordering::Relaxed) <= 0 {
+        if !NETWORK_AVAILABLE.load(Ordering::Relaxed) || effective_pool_size() <= 0 {
             state.refilling.store(0, Ordering::SeqCst);
             return;
         }
@@ -249,7 +249,7 @@ impl WsPool {
             state: state.clone(),
         };
         let cur_len = state.queue.lock().await.len();
-        let pool_sz = POOL_SIZE.load(Ordering::Relaxed).max(0) as usize;
+        let pool_sz = effective_pool_size().max(0) as usize;
         if cur_len >= pool_sz || pool_sz == 0 {
             return;
         }
@@ -273,7 +273,7 @@ impl WsPool {
             if let Ok(Some(ws)) = h.await {
                 let now = now_monotonic();
                 let mut q = state.queue.lock().await;
-                if q.len() < 16 {
+                if NETWORK_AVAILABLE.load(Ordering::Relaxed) && q.len() < effective_pool_size().max(0) as usize {
                     q.push_back(PoolEntry { ws, created: now });
                     connected += 1;
                 } else {
@@ -360,7 +360,7 @@ impl WsPool {
                                 .iter()
                                 .map(|e| e.created + WS_POOL_REUSE_MAX_AGE)
                                 .fold(f64::INFINITY, f64::min);
-                            Some((min_expires - now).clamp(0.0, WS_POOL_CHECK_INTERVAL))
+                            Some((min_expires - now).clamp(0.0, POOL_CHECK_SECONDS.load(Ordering::Relaxed) as f64))
                         }
                     }
                     None => None,
@@ -394,6 +394,7 @@ impl WsPool {
                         ready.push_back(e);
                     }
                 }
+                while ready.len() > effective_pool_size().max(0) as usize { if let Some(e) = ready.pop_back() { expired.push(e.ws); } }
                 expired_count = expired.len();
                 *q = ready;
                 ready_count = q.len();
@@ -412,11 +413,11 @@ impl WsPool {
                     ready_count
                 );
             }
-            let pool_sz = POOL_SIZE.load(Ordering::Relaxed).max(0) as usize;
+            let pool_sz = effective_pool_size().max(0) as usize;
             if ready_count == 0 {
                 break;
             }
-            if ready_count < pool_sz {
+            if !POOL_AUTO.load(Ordering::Relaxed) && ready_count < pool_sz {
                 self.schedule_refill(slot, target_ip.clone(), domains.clone())
                     .await;
             }
@@ -594,7 +595,7 @@ impl CfWorkerPool {
         fallback_dst: String,
         worker_domains: Vec<String>,
     ) {
-        if self.cancel_token.is_cancelled() || worker_domains.is_empty() || POOL_SIZE.load(Ordering::Relaxed) <= 0 { return; }
+        if self.cancel_token.is_cancelled() || !NETWORK_AVAILABLE.load(Ordering::Relaxed) || worker_domains.is_empty() || effective_pool_size() <= 0 { return; }
         let should = {
             let mut r = self.refilling.lock().await;
             if r.contains(&dc) {
@@ -617,7 +618,7 @@ impl CfWorkerPool {
             {
                 let map = pool.idle.lock().await;
                 let cur = map.get(&dc).map(|b| b.len()).unwrap_or(0);
-                if cur >= CF_WORKER_PER_DC_LIMIT.min(POOL_SIZE.load(Ordering::Relaxed).max(0) as usize) {
+                if cur >= CF_WORKER_PER_DC_LIMIT.min(effective_pool_size().max(0) as usize) {
                     pool.refilling.lock().await.remove(&dc);
                     return;
                 }
@@ -1239,9 +1240,10 @@ async fn cfproxy_acquire_ws(
     cancel_token: &CancellationToken,
 ) -> Option<(RawWebSocket, String)> {
     use crate::transport_policy::ATTEMPT_TIMEOUTS;
-    if !CFPROXY_ENABLED.load(Ordering::Relaxed) { return None; }
+    if !NETWORK_AVAILABLE.load(Ordering::Relaxed) || !CFPROXY_ENABLED.load(Ordering::Relaxed) { return None; }
     let mut domains = crate::balancer::BALANCER.read().get_domains_for_dc(dc);
     if domains.is_empty() { return None; }
+    domains.sort_by_key(|d| cf_route_score(&normalize_cf_domain(d)));
     let single = domains.len() == 1;
     let plain_only = DISABLE_SECURE.load(Ordering::Relaxed);
     if single && !plain_only { domains.push(domains[0].clone()); }
@@ -1254,6 +1256,7 @@ async fn cfproxy_acquire_ws(
     let m_tag = media_tag(is_media);
 
     for (index, raw) in domains.iter().enumerate() {
+        if !NETWORK_AVAILABLE.load(Ordering::Relaxed) { return None; }
         let base = normalize_cf_domain(raw);
         if base.is_empty() || cfproxy_429_cooldown_remaining(&base) > Duration::ZERO { continue; }
         let mut want = preferred != (timeouts % 2 != 0);
@@ -1267,6 +1270,7 @@ async fn cfproxy_acquire_ws(
         let attempt = Duration::from_secs(ATTEMPT_TIMEOUTS[timeouts]);
         previous_mode = Some(secure);
         previous_timeout = false;
+        let started = std::time::Instant::now();
         let result = tokio::select! {
             biased;
             _ = cancel_token.cancelled() => return None,
@@ -1279,6 +1283,7 @@ async fn cfproxy_acquire_ws(
         match result {
             Ok(ws) => {
                 cf_transport_success(&base, secure);
+                cf_route_latency(&base, started.elapsed());
                 clear_cfproxy_429_cooldown(&base);
                 crate::balancer::BALANCER.write().update_domain_for_dc(dc, &base);
                 linfo!(" CF DC{}{} connected (tls={})", dc, m_tag, secure);
@@ -1330,6 +1335,7 @@ where
     W: AsyncWriteExt + Unpin + Send + 'static,
 {
     let m_tag = if is_media { " media" } else { "" };
+    if !NETWORK_AVAILABLE.load(Ordering::Relaxed) { return false; }
     let fallback_dst = resolve_fallback_target(dc, is_media, is_test);
     let use_cf = CFPROXY_ENABLED.load(Ordering::Relaxed) && !is_test;
     let worker_domains = CF_WORKER_DOMAINS.read().clone();
@@ -1623,6 +1629,7 @@ async fn serve_core<R, W>(
         return;
     }
 
+    if !NETWORK_AVAILABLE.load(Ordering::Relaxed) { return; }
     let dc_raw = LittleEndian::read_u16(&decrypted[DC_IDX_POS..DC_IDX_POS + 2]) as i16;
     let mut dc = dc_raw as i32;
     if dc < 0 {
@@ -2072,7 +2079,7 @@ pub async fn run_proxy(
 
     start_cfproxy_refresh();
 
-    {
+    if !POOL_AUTO.load(Ordering::Relaxed) && NETWORK_AVAILABLE.load(Ordering::Relaxed) {
         let p = pools.clone();
         let map = dc_opt_map.clone();
         tokio::spawn(async move {

@@ -16,6 +16,8 @@ static CF_TRANSPORT: Lazy<parking_lot::Mutex<TransportPolicy>> =
 pub fn reset_cf_transport_policy() {
     *CF_TRANSPORT.lock() = TransportPolicy::default();
 }
+pub fn cf_route_score(domain: &str) -> u64 { CF_TRANSPORT.lock().route_score(domain) }
+pub fn cf_route_latency(domain: &str, elapsed: Duration) { CF_TRANSPORT.lock().record_latency(domain, elapsed); }
 pub fn cf_prefers_tls() -> bool { CF_TRANSPORT.lock().prefers_tls() }
 pub fn cf_transport_mode(domain: &str, preferred: bool) -> Option<bool> {
     CF_TRANSPORT.lock().mode(domain, preferred, DISABLE_SECURE.load(Ordering::Relaxed), Instant::now())

@@ -35,6 +35,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.amurcanov.tgwsproxy.BackgroundProfile
+import com.amurcanov.tgwsproxy.R
 import com.amurcanov.tgwsproxy.ProxyService
 import com.amurcanov.tgwsproxy.SettingsStore
 import kotlinx.coroutines.Job
@@ -86,7 +88,7 @@ fun SettingsTab(settingsStore: SettingsStore) {
     val savedDc203m by settingsStore.dc203m.collectAsStateWithLifecycle(initialValue = "")
     val savedPort by settingsStore.port.collectAsStateWithLifecycle(initialValue = "1443")
     val savedBindIp by settingsStore.bindIp.collectAsStateWithLifecycle(initialValue = "127.0.0.1")
-    val savedPoolSize by settingsStore.poolSize.collectAsStateWithLifecycle(initialValue = 4)
+    val savedPoolSize by settingsStore.poolSize.collectAsStateWithLifecycle(initialValue = -1)
     val savedCfEnabled by settingsStore.cfproxyEnabled.collectAsStateWithLifecycle(initialValue = true)
     val savedCustomDomainEnabled by settingsStore.customCfDomainEnabled.collectAsStateWithLifecycle(initialValue = false)
     val savedCustomDomain by settingsStore.customCfDomain.collectAsStateWithLifecycle(initialValue = "")
@@ -310,10 +312,10 @@ fun SettingsTab(settingsStore: SettingsStore) {
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    val poolOptions = listOf(2, 4, 6)
+                    val poolOptions = listOf(2, 4, 6, -1)
                     poolOptions.forEach { size ->
                         PoolChip(
-                            label = "$size",
+                            label = if (size == -1) stringResource(R.string.alpha_auto_pool) else "$size",
                             selected = selectedPoolSize == size,
                             enabled = !isRunning,
                             modifier = Modifier.weight(1f).height(48.dp)
@@ -443,6 +445,65 @@ fun SettingsTab(settingsStore: SettingsStore) {
         }
 
         Spacer(Modifier.height(12.dp))
+        BackgroundSettings(settingsStore)
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun BackgroundSettings(store: SettingsStore) {
+    val profile by store.backgroundProfile.collectAsStateWithLifecycle(initialValue = BackgroundProfile())
+    val autoUpdate by store.autoUpdate.collectAsStateWithLifecycle(initialValue = true)
+    val scope = rememberCoroutineScope()
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    var stats by remember(profile) { mutableStateOf(profile.stats.toString()) }
+    var notification by remember(profile) { mutableStateOf(profile.notification.toString()) }
+    var pool by remember(profile) { mutableStateOf(profile.poolCheck.toString()) }
+    var wake by remember(profile) { mutableStateOf(profile.keepAwake) }
+    AppSectionCard {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.alpha_auto_update), Modifier.weight(1f))
+                Switch(checked = autoUpdate, onCheckedChange = { value -> scope.launch { store.saveAutoUpdate(value) } })
+            }
+            Text(stringResource(R.string.alpha_auto_update_hint), style = MaterialTheme.typography.bodySmall)
+            HorizontalDivider()
+            TextButton(onClick = { expanded = !expanded }) {
+                Text(stringResource(R.string.alpha_background) + if (expanded) " ▲" else " ▼")
+            }
+            if (expanded) {
+                val modes = listOf("performance" to R.string.alpha_performance, "balanced" to R.string.alpha_balanced,
+                    "saving" to R.string.alpha_saving, "custom" to R.string.alpha_custom)
+                modes.forEach { (mode, title) ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = profile.mode == mode, onClick = {
+                            scope.launch { store.saveBackgroundProfile(profile.copy(mode = mode)) }
+                        })
+                        Text(stringResource(title))
+                    }
+                }
+                val effective = profile.effective()
+                if (profile.mode == "custom") {
+                    OutlinedTextField(stats, { stats = it.filter(Char::isDigit).take(3) }, label = { Text(stringResource(R.string.alpha_stats)) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                    OutlinedTextField(notification, { notification = it.filter(Char::isDigit).take(3) }, label = { Text(stringResource(R.string.alpha_notification)) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                    OutlinedTextField(pool, { pool = it.filter(Char::isDigit).take(3) }, label = { Text(stringResource(R.string.alpha_pool_check)) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.alpha_wake), Modifier.weight(1f))
+                        Switch(wake, { wake = it })
+                    }
+                    Button(onClick = { scope.launch { store.saveBackgroundProfile(BackgroundProfile("custom", stats.toIntOrNull() ?: 60, notification.toIntOrNull() ?: 60, pool.toIntOrNull() ?: 30, wake)) } },
+                        enabled = (stats.toIntOrNull() ?: 0) in 3..600 && (notification.toIntOrNull() ?: 0) in 3..600 && (pool.toIntOrNull() ?: 0) in 5..120) {
+                        Text(stringResource(R.string.alpha_apply))
+                    }
+                } else {
+                    Text(stringResource(R.string.alpha_stats) + ": " + effective.stats)
+                    Text(stringResource(R.string.alpha_notification) + ": " + effective.notification)
+                    Text(stringResource(R.string.alpha_pool_check) + ": " + effective.poolCheck)
+                    Text(stringResource(R.string.alpha_wake) + ": " + if (effective.keepAwake) "ON" else "OFF")
+                }
+                Text(stringResource(R.string.alpha_background_hint), style = MaterialTheme.typography.bodySmall)
+            }
+        }
     }
 }
 

@@ -132,7 +132,6 @@ fun InfoTab(settingsStore: SettingsStore) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var showHelpDialog by remember { mutableStateOf(false) }
-    var showDonateDialog by remember { mutableStateOf(false) }
     var actionsExpanded by rememberSaveable { mutableStateOf(true) }
     var projectExpanded by rememberSaveable { mutableStateOf(true) }
     var isCheckingUpdates by remember { mutableStateOf(false) }
@@ -204,7 +203,7 @@ fun InfoTab(settingsStore: SettingsStore) {
             )
         }
 
-            InfoHeroCard(onSupportClick = { showDonateDialog = true })
+            InfoHeroCard()
 
             ExpandableSectionCard(
             title = stringResource(R.string.actions),
@@ -324,7 +323,7 @@ fun InfoTab(settingsStore: SettingsStore) {
 
         ExpandableSectionCard(
             title = stringResource(R.string.about_project),
-            itemCount = stringResource(R.string.links_count, 4),
+            itemCount = stringResource(R.string.links_count, 5),
             expanded = projectExpanded,
             onToggle = { projectExpanded = !projectExpanded },
             icon = {
@@ -337,7 +336,13 @@ fun InfoTab(settingsStore: SettingsStore) {
             }
         ) {
             ProjectLinkRow(
-                title = stringResource(R.string.android_author),
+                title = stringResource(R.string.alpha_author),
+                subtitle = "DambelDesh",
+                onClick = { openUrlInBrowser(context, "https://github.com/DambelDesh") },
+                icon = { Icon(Icons.Default.Person, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp)) }
+            )
+            ProjectLinkRow(
+                title = stringResource(R.string.alpha_basis),
                 subtitle = stringResource(R.string.android_author_subtitle),
                 onClick = { openUrlInBrowser(context, DeveloperProfileUrl) },
                 icon = {
@@ -399,9 +404,6 @@ fun InfoTab(settingsStore: SettingsStore) {
 
     }
 
-    if (showDonateDialog) {
-        DonateDialog(onDismiss = { showDonateDialog = false })
-    }
 
     pendingManualRelease?.let { release ->
         AppUpdateDialog(
@@ -527,7 +529,7 @@ fun InfoTab(settingsStore: SettingsStore) {
 }
 
 @Composable
-private fun InfoHeroCard(onSupportClick: () -> Unit) {
+private fun InfoHeroCard() {
     val colors = MaterialTheme.colorScheme
     val isDark = colors.background.luminance() < 0.22f
     val heroBrush = remember(colors.primaryContainer, colors.secondaryContainer, colors.surfaceVariant) {
@@ -619,29 +621,7 @@ private fun InfoHeroCard(onSupportClick: () -> Unit) {
                     )
                 }
 
-                Button(
-                    onClick = onSupportClick,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp),
-                    shape = RoundedCornerShape(22.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = supportAccent,
-                        contentColor = Color.White
-                    )
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Favorite,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = stringResource(R.string.support_development),
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp
-                    )
-                }
+
             }
         }
     }
