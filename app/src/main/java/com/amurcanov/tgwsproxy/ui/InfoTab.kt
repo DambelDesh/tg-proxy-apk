@@ -603,6 +603,13 @@ private fun InfoHeroCard() {
                     )
                 }
 
+                HeroMetaPill(
+                    text = "Dambel Desh Release",
+                    containerColor = colors.primary.copy(alpha = if (isDark) 0.18f else 0.10f),
+                    borderColor = colors.primary.copy(alpha = if (isDark) 0.30f else 0.20f),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = "Telegram WS Proxy",
