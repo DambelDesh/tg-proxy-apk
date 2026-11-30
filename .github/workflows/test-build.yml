@@ -116,5 +116,5 @@ jobs:
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release already exists; not overwriting its APK."
           else
-            gh release create "$tag" dist/tg-ws-proxy-0.0.6-alpha.apk --target "$GITHUB_SHA" --prerelease --title "0.0.6-alpha" --notes-file CHANGELOG-0.0.6-alpha.md
+            gh release create "$tag" dist/tg-ws-proxy-0.0.6-alpha.apk --target "$GITHUB_SHA" --prerelease --title "0.0.6-alpha" --notes "Control build to test in-app downloading and updating from 0.0.5.1-alpha. Same package and permanent certificate; versionCode 130. No functional changes."
           fi
