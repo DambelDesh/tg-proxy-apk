@@ -146,6 +146,13 @@ pub unsafe extern "C" fn StartProxy(
     0
 }
 
+// 1 = listener task alive, 0 = finished/not started, -1 = state is being changed.
+#[unsafe(no_mangle)]
+pub extern "C" fn ProxyHealth() -> c_int {
+    let Some(state) = state_cell().try_lock() else { return -1; };
+    if state.as_ref().is_some_and(|s| !s.handle.is_finished()) { 1 } else { 0 }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn StopProxy() -> c_int {
     let cell = state_cell();

@@ -642,6 +642,27 @@ impl CfWorkerPool {
                         worker_domain: domain,
                     });
                 ldebug!("CF worker pool refilled DC{}: ready", dc);
+                drop(map);
+                let cleanup = pool.clone();
+                let cleanup_cancel = cancel.clone();
+                tokio::spawn(async move {
+                    tokio::select! {
+                        _ = cleanup_cancel.cancelled() => {},
+                        _ = tokio::time::sleep(Duration::from_secs_f64(CF_WORKER_POOL_MAX_AGE)) => {
+                            let mut map = cleanup.idle.lock().await;
+                            if let Some(bucket) = map.get_mut(&dc) {
+                                let now = now_monotonic();
+                                let mut retained = VecDeque::new();
+                                while let Some(e) = bucket.pop_front() {
+                                    if now - e.created >= CF_WORKER_POOL_MAX_AGE || e.ws.is_closed() {
+                                        tokio::spawn(async move { e.ws.close().await; });
+                                    } else { retained.push_back(e); }
+                                }
+                                *bucket = retained;
+                            }
+                        }
+                    }
+                });
             }
             pool.refilling.lock().await.remove(&dc);
         });
@@ -653,6 +674,7 @@ impl CfWorkerPool {
         fallback_dst: String,
         dc: i32,
     ) -> Option<(RawWebSocket, String)> {
+        if !NETWORK_AVAILABLE.load(Ordering::Relaxed) { return None; }
         let plain_only = DISABLE_SECURE.load(Ordering::Relaxed);
         let first = !plain_only && self.prefer_tls.load(Ordering::Relaxed);
         let query = format!("dst={}&dc={}", fallback_dst, dc);

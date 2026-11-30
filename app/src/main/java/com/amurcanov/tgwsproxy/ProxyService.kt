@@ -38,6 +38,8 @@ class ProxyService : Service() {
     private var lastAvailable: Boolean? = null
     private var wakeStartedAt = 0L
     private var wakeTotalMs = 0L
+    private var lastHealthCheckMs = 0L
+    private var lastRecoveryMs = 0L
 
     @Synchronized private fun syncNetwork() {
         val manager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -75,7 +77,7 @@ class ProxyService : Service() {
                 val prefs = getSharedPreferences("exit_diagnostics", MODE_PRIVATE)
                 if (prefs.getLong("last", 0) != info.timestamp) {
                     prefs.edit().putLong("last", info.timestamp).putInt("reason", info.reason).apply()
-                    Log.w(TAG, "Previous process exit: reason=${info.reason}, status=${info.status}, time=${info.timestamp}")
+                    Log.w("TgWsProxy", "[WARN] Previous process exit: reason=${info.reason}, status=${info.status}, time=${info.timestamp}")
                 }
             } catch (e: Exception) { Log.w(TAG, "Exit diagnostics unavailable", e) }
         }
@@ -293,6 +295,16 @@ class ProxyService : Service() {
                 delay(if (BackgroundRuntime.activityVisible) STATS_UPDATE_MS else profile.stats * 1000L)
                 if (_isRunning.value && !stopInProgress) {
                     try {
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        if (lastHealthCheckMs == 0L || now - lastHealthCheckMs >= 60_000L) {
+                            lastHealthCheckMs = now
+                            if (NativeProxy.health() == 0 && (lastRecoveryMs == 0L || now - lastRecoveryMs >= 120_000L) && !stopInProgress) {
+                                lastRecoveryMs = now
+                                Log.w("TgWsProxy", "[WARN] Native listener stopped; requesting recovery")
+                                restartProxy()
+                                continue
+                            }
+                        }
                         val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
                         if (Build.VERSION.SDK_INT >= 24 && !manager.areNotificationsEnabled()) continue
                         val rawStats = NativeProxy.getStats() ?: continue
@@ -498,7 +510,7 @@ class ProxyService : Service() {
         if (wakeStartedAt != 0L) {
             wakeTotalMs += android.os.SystemClock.elapsedRealtime() - wakeStartedAt
             wakeStartedAt = 0L
-            Log.i(TAG, "WakeLock total ms=$wakeTotalMs")
+            Log.i("TgWsProxy", "WakeLock total ms=$wakeTotalMs")
         }
         try {
             wakeLock?.let {

@@ -3,6 +3,9 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+concurrency:
+  group: experimental-apk-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -58,6 +61,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          if [ "$(git ls-remote origin refs/heads/main | cut -f1)" != "$GITHUB_SHA" ]; then
+            echo "Skipping publication of superseded commit."
+            exit 0
+          fi
           tag="v0.0.2-alpha"
           apk="app/build/outputs/apk/universal/debug/app-universal-debug.apk"
           cp "$apk" tg-ws-proxy-0.0.2-alpha.apk

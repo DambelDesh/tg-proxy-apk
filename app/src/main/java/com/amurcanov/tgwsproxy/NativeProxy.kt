@@ -11,6 +11,7 @@ interface ProxyLibrary : Library {
 
     fun StartProxy(host: String, port: Int, dcIps: String, secret: String, verbose: Int): Int
     fun StopProxy(): Int
+    fun ProxyHealth(): Int
     fun SetPoolSize(size: Int)
     fun SetPoolCheckSeconds(seconds: Int)
     fun SetNetworkState(available: Int, changed: Int)
@@ -31,6 +32,8 @@ object NativeProxy {
     fun startProxy(host: String, port: Int, dcIps: String, secret: String, verbose: Int): Int {
         return ProxyLibrary.INSTANCE.StartProxy(host, port, dcIps, secret, verbose)
     }
+
+    fun health(): Int = ProxyLibrary.INSTANCE.ProxyHealth()
 
     fun stopProxy(): Int {
         return ProxyLibrary.INSTANCE.StopProxy()
