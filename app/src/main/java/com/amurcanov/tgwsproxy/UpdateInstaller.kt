@@ -113,7 +113,7 @@ object UpdateInstaller {
                     try { verify(context, target, release); progress(target.length(), target.length()); return@withLock target }
                     catch (_: Exception) { target.delete() }
                 }
-                val temp = File(target.parentFile, target.name + ".part")
+                val temp = File(target.parentFile, target.nameWithoutExtension + ".part.apk")
                 try {
                     val conn = connection(address)
                     try {
