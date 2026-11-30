@@ -257,7 +257,7 @@ fun MainContent(settingsStore: SettingsStore) {
     LaunchedEffect(autoUpdate, cachedUpdateVersion) {
         if (autoUpdate && cachedUpdateVersion.isNotBlank() && isNewerVersion(currentVersion, cachedUpdateVersion) &&
             !(currentUpdatePostponeVersion == cachedUpdateVersion && System.currentTimeMillis() < currentUpdatePostponeUntil)) {
-            pendingRelease = AppReleaseInfo(cachedUpdateVersion, "https://github.com/DambelDesh/tg-proxy-apk/releases/latest", RemoteVersionSource.Release)
+            pendingRelease = AppReleaseInfo(cachedUpdateVersion, "https://github.com/DambelDesh/tg-proxy-apk/releases/tag/$cachedUpdateVersion", RemoteVersionSource.Release)
         }
     }
 

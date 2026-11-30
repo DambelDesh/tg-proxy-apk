@@ -50,7 +50,7 @@ jobs:
         run: java -classpath gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain :app:assembleUniversalDebug --no-daemon
       - uses: actions/upload-artifact@v4
         with:
-          name: tg-ws-proxy-android-0.0.2-alpha-debug
+          name: tg-ws-proxy-android-0.0.3-alpha-debug
           path: app/build/outputs/apk/universal/debug/app-universal-debug.apk
           if-no-files-found: error
 
@@ -65,12 +65,12 @@ jobs:
             echo "Skipping publication of superseded commit."
             exit 0
           fi
-          tag="v0.0.2-alpha"
+          tag="v0.0.3-alpha"
           apk="app/build/outputs/apk/universal/debug/app-universal-debug.apk"
-          cp "$apk" tg-ws-proxy-0.0.2-alpha.apk
-          sha256sum tg-ws-proxy-0.0.2-alpha.apk > SHA256SUMS.txt
+          cp "$apk" tg-ws-proxy-0.0.3-alpha.apk
+          sha256sum tg-ws-proxy-0.0.3-alpha.apk > SHA256SUMS.txt
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release already exists; not overwriting its APK."
           else
-            gh release create "$tag" tg-ws-proxy-0.0.2-alpha.apk SHA256SUMS.txt --target "$GITHUB_SHA" --prerelease --title "0.0.2-alpha" --notes-file CHANGELOG-0.0.2-alpha.md
+            gh release create "$tag" tg-ws-proxy-0.0.3-alpha.apk SHA256SUMS.txt --target "$GITHUB_SHA" --prerelease --title "0.0.3-alpha" --notes-file CHANGELOG-0.0.3-alpha.md
           fi

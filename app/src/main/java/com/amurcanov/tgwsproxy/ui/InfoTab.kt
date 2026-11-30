@@ -337,7 +337,7 @@ fun InfoTab(settingsStore: SettingsStore) {
         ) {
             ProjectLinkRow(
                 title = stringResource(R.string.alpha_author),
-                subtitle = "DambelDesh",
+                subtitle = stringResource(R.string.alpha_author_subtitle),
                 onClick = { openUrlInBrowser(context, "https://github.com/DambelDesh") },
                 icon = { Icon(Icons.Default.Person, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp)) }
             )

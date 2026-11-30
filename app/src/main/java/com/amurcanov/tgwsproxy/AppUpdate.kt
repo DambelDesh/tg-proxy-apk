@@ -59,8 +59,9 @@ const val UPDATE_DIALOG_ACTION_POSTPONED = "postponed"
 const val UPDATE_DIALOG_ACTION_UPDATE = "update"
 
 suspend fun fetchLatestReleaseInfo(localVersion: String? = null): AppReleaseInfo? = withContext(Dispatchers.IO) {
-    // Only stable releases are eligible for automatic updates, never tags or alpha builds.
-    fetchLatestStableReleaseFromList() ?: fetchReleaseFromLatestEndpoint()
+    // Test builds see prereleases; stable installations never receive alpha builds.
+    val includePrereleases = (localVersion ?: BuildConfig.VERSION_NAME).contains("-")
+    fetchLatestReleaseFromList(includePrereleases) ?: fetchReleaseFromLatestEndpoint()
 
 }
 
@@ -81,7 +82,7 @@ fun isNewerVersion(local: String, remote: String): Boolean {
     return local.contains("-", ignoreCase = true) && !remote.contains("-")
 }
 
-private fun fetchLatestStableReleaseFromList(): AppReleaseInfo? {
+private fun fetchLatestReleaseFromList(includePrereleases: Boolean): AppReleaseInfo? {
     val response = fetchGitHubApi(GITHUB_RELEASES_URL) ?: return null
     val releases = try {
         JSONArray(response)
@@ -93,9 +94,11 @@ private fun fetchLatestStableReleaseFromList(): AppReleaseInfo? {
     var bestRelease: AppReleaseInfo? = null
     for (i in 0 until releases.length()) {
         val json = releases.optJSONObject(i) ?: continue
-        if (json.optBoolean("draft") || json.optBoolean("prerelease")) continue
+        if (json.optBoolean("draft") || (!includePrereleases && json.optBoolean("prerelease"))) continue
 
         val release = json.toAppReleaseInfo() ?: continue
+        val assets = json.optJSONArray("assets") ?: continue
+        if ((0 until assets.length()).none { assets.optJSONObject(it)?.optString("name")?.endsWith(".apk", ignoreCase = true) == true }) continue
         if (bestRelease == null || isNewerVersion(bestRelease.versionTag, release.versionTag)) {
             bestRelease = release
         }

@@ -129,7 +129,7 @@
     <string name="port_is_not_available">Port %1$d is in use, please try another one</string>
     <string name="alpha_auto_pool">Auto</string>
     <string name="alpha_auto_update">Automatic updates</string>
-    <string name="alpha_auto_update_hint">Check stable GitHub releases. Install test APKs manually.</string>
+    <string name="alpha_auto_update_hint">Check for new GitHub releases. Test builds also check prereleases. Install manually.</string>
     <string name="alpha_background">Advanced background settings</string>
     <string name="alpha_performance">Performance</string>
     <string name="alpha_balanced">Balanced</string>
@@ -143,4 +143,7 @@
     <string name="alpha_background_hint">Without a continuous WakeLock Android may restrict background connections. Check message delivery.</string>
     <string name="alpha_author">App author</string>
     <string name="alpha_basis">App foundation</string>
+    <string name="alpha_author_subtitle">GitHub profile Dambel Desh</string>
+    <string name="alpha_on">On</string>
+    <string name="alpha_off">Off</string>
 </resources>

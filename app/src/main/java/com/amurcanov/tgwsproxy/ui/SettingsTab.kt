@@ -461,12 +461,13 @@ private fun BackgroundSettings(store: SettingsStore) {
     var pool by remember(profile) { mutableStateOf(profile.poolCheck.toString()) }
     var wake by remember(profile) { mutableStateOf(profile.keepAwake) }
     AppSectionCard {
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.alpha_auto_update), Modifier.weight(1f))
+                Text(stringResource(R.string.alpha_auto_update), Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 Switch(checked = autoUpdate, onCheckedChange = { value -> scope.launch { store.saveAutoUpdate(value) } })
             }
-            Text(stringResource(R.string.alpha_auto_update_hint), style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(R.string.alpha_auto_update_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             HorizontalDivider()
             TextButton(onClick = { expanded = !expanded }) {
                 Text(stringResource(R.string.alpha_background) + if (expanded) " ▲" else " ▼")
@@ -479,7 +480,7 @@ private fun BackgroundSettings(store: SettingsStore) {
                         RadioButton(selected = profile.mode == mode, onClick = {
                             scope.launch { store.saveBackgroundProfile(profile.copy(mode = mode)) }
                         })
-                        Text(stringResource(title))
+                        Text(stringResource(title), color = MaterialTheme.colorScheme.onSurface)
                     }
                 }
                 val effective = profile.effective()
@@ -488,7 +489,7 @@ private fun BackgroundSettings(store: SettingsStore) {
                     OutlinedTextField(notification, { notification = it.filter(Char::isDigit).take(3) }, label = { Text(stringResource(R.string.alpha_notification)) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
                     OutlinedTextField(pool, { pool = it.filter(Char::isDigit).take(3) }, label = { Text(stringResource(R.string.alpha_pool_check)) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.alpha_wake), Modifier.weight(1f))
+                        Text(stringResource(R.string.alpha_wake), Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface)
                         Switch(wake, { wake = it })
                     }
                     Button(onClick = { scope.launch { store.saveBackgroundProfile(BackgroundProfile("custom", stats.toIntOrNull() ?: 60, notification.toIntOrNull() ?: 60, pool.toIntOrNull() ?: 30, wake)) } },
@@ -496,13 +497,14 @@ private fun BackgroundSettings(store: SettingsStore) {
                         Text(stringResource(R.string.alpha_apply))
                     }
                 } else {
-                    Text(stringResource(R.string.alpha_stats) + ": " + effective.stats)
-                    Text(stringResource(R.string.alpha_notification) + ": " + effective.notification)
-                    Text(stringResource(R.string.alpha_pool_check) + ": " + effective.poolCheck)
-                    Text(stringResource(R.string.alpha_wake) + ": " + if (effective.keepAwake) "ON" else "OFF")
+                    Text(stringResource(R.string.alpha_stats) + ": " + effective.stats, color = MaterialTheme.colorScheme.onSurface)
+                    Text(stringResource(R.string.alpha_notification) + ": " + effective.notification, color = MaterialTheme.colorScheme.onSurface)
+                    Text(stringResource(R.string.alpha_pool_check) + ": " + effective.poolCheck, color = MaterialTheme.colorScheme.onSurface)
+                    Text(stringResource(R.string.alpha_wake) + ": " + stringResource(if (effective.keepAwake) R.string.alpha_on else R.string.alpha_off), color = MaterialTheme.colorScheme.onSurface)
                 }
-                Text(stringResource(R.string.alpha_background_hint), style = MaterialTheme.typography.bodySmall)
+                Text(stringResource(R.string.alpha_background_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+        }
         }
     }
 }
@@ -520,6 +522,7 @@ private fun PoolChip(
         enabled = enabled,
         shape = RoundedCornerShape(24.dp),
         modifier = modifier.height(48.dp),
+        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
             contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
@@ -527,6 +530,8 @@ private fun PoolChip(
     ) {
         Text(
             label,
+            maxLines = 1,
+            softWrap = false,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
         )
     }
