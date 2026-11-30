@@ -155,6 +155,7 @@ class ProxyService : Service() {
                 startProxy(bindIp, port, ips, poolSize, cfEnabled, cfPriority, cfDomain, secretKey)
             }
             ACTION_STOP -> {
+                UpdateInstaller.clearResume(this)
                 stopProxy()
             }
             ACTION_RESTART -> {

@@ -100,7 +100,7 @@
     <string name="update_new_tag_title">Найден новый tag</string>
     <string name="update_available_title">Доступно обновление</string>
     <string name="update_new_tag_description">На GitHub обнаружен более новый tag %1$s. Похоже, опубликованный release ещё не догнал его.</string>
-    <string name="update_available_description">Вышла новая версия приложения %1$s. Можно открыть страницу релиза и обновиться вручную.</string>
+    <string name="update_available_description">Вышла новая версия %1$s. Приложение скачает и проверит APK, затем откроет системную установку.</string>
     <string name="update_action">Обновить</string>
     <string name="later">Позже</string>
     <string name="background_request_failed">Не удалось запросить работу в фоне</string>
@@ -129,7 +129,7 @@
     <string name="port_is_not_available">"Порт %1$d используется, пожалуйста попробуйте другой "</string>
     <string name="alpha_auto_pool">Авто</string>
     <string name="alpha_auto_update">Автоматическое обновление</string>
-    <string name="alpha_auto_update_hint">Проверять новые версии на GitHub. Тестовые сборки проверяют и предварительные релизы. Установка вручную.</string>
+    <string name="alpha_auto_update_hint">Проверять и скачивать обновления с GitHub в фоне. Установка через системное подтверждение.</string>
     <string name="alpha_background">Расширенные настройки фоновой работы</string>
     <string name="alpha_performance">Производительный</string>
     <string name="alpha_balanced">Сбалансированный</string>
@@ -146,4 +146,11 @@
     <string name="alpha_author_subtitle">GitHub профиль Dambel Desh</string>
     <string name="alpha_on">Вкл.</string>
     <string name="alpha_off">Выкл.</string>
+    <string name="update_progress">Загрузка: %1$d%%</string>
+    <string name="update_downloading">Загрузка и проверка APK…</string>
+    <string name="update_permission_hint">Разрешите установку из этого источника в настройках Android, вернитесь и нажмите «Установить».</string>
+    <string name="update_ready">APK скачан и проверен.</string>
+    <string name="update_download_error">Не удалось скачать, проверить или открыть установку. Повторите попытку.</string>
+    <string name="update_cancel">Отмена</string>
+    <string name="update_install">Установить</string>
 </resources>

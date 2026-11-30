@@ -128,6 +128,7 @@ class MainActivity : ComponentActivity() {
 
             LaunchedEffect(settingsStore) {
                 settingsStore.migrateLegacyDefaults()
+                try { UpdateInstaller.resumeIfUpdated(context) } catch (e: Exception) { Log.w("TgWsProxy", "[WARN] Proxy resume after update failed", e) }
             }
 
             TgWsProxyTheme(themeMode = themeMode, dynamicColor = isDynamicColor, themePalette = themePalette) {
@@ -369,7 +370,7 @@ fun MainContent(settingsStore: SettingsStore) {
                         action = UPDATE_DIALOG_ACTION_UPDATE,
                         actedAt = System.currentTimeMillis()
                     )
-                    openUrlInBrowser(context, release.releaseUrl)
+                    if (release.source == com.amurcanov.tgwsproxy.RemoteVersionSource.Tag) openUrlInBrowser(context, release.releaseUrl)
                 }
             }
         )

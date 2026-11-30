@@ -432,7 +432,7 @@ fun InfoTab(settingsStore: SettingsStore) {
                         action = UPDATE_DIALOG_ACTION_UPDATE,
                         actedAt = System.currentTimeMillis()
                     )
-                    openUrlInBrowser(context, release.releaseUrl)
+                    if (release.source == com.amurcanov.tgwsproxy.RemoteVersionSource.Tag) openUrlInBrowser(context, release.releaseUrl)
                 }
             }
         )

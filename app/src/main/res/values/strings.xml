@@ -100,7 +100,7 @@
     <string name="update_new_tag_title">New tag found</string>
     <string name="update_available_title">Update available</string>
     <string name="update_new_tag_description">GitHub has a newer tag %1$s. It looks like the published release has not caught up yet.</string>
-    <string name="update_available_description">A new app version %1$s is out. You can open the release page and update manually.</string>
+    <string name="update_available_description">Version %1$s is available. The app will download and verify the APK, then open the system installer.</string>
     <string name="update_action">Update</string>
     <string name="later">Later</string>
     <string name="background_request_failed">Could not request background work</string>
@@ -129,7 +129,7 @@
     <string name="port_is_not_available">Port %1$d is in use, please try another one</string>
     <string name="alpha_auto_pool">Auto</string>
     <string name="alpha_auto_update">Automatic updates</string>
-    <string name="alpha_auto_update_hint">Check for new GitHub releases. Test builds also check prereleases. Install manually.</string>
+    <string name="alpha_auto_update_hint">Check and download GitHub updates in the background. Installation uses system confirmation.</string>
     <string name="alpha_background">Advanced background settings</string>
     <string name="alpha_performance">Performance</string>
     <string name="alpha_balanced">Balanced</string>
@@ -146,4 +146,11 @@
     <string name="alpha_author_subtitle">GitHub profile Dambel Desh</string>
     <string name="alpha_on">On</string>
     <string name="alpha_off">Off</string>
+    <string name="update_progress">Downloading: %1$d%%</string>
+    <string name="update_downloading">Downloading and verifying APK…</string>
+    <string name="update_permission_hint">Allow installation from this source in Android settings, return and tap Install.</string>
+    <string name="update_ready">APK downloaded and verified.</string>
+    <string name="update_download_error">Could not download, verify or open installer. Try again.</string>
+    <string name="update_cancel">Cancel</string>
+    <string name="update_install">Install</string>
 </resources>

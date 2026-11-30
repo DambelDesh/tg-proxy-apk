@@ -13,6 +13,15 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         if (System.currentTimeMillis() - previous < 23L * 60 * 60 * 1000) return Result.success()
         val release = fetchLatestReleaseInfo(BuildConfig.VERSION_NAME) ?: return Result.retry()
         store.saveUpdateState(System.currentTimeMillis(), release.versionTag, "")
+        if (isNewerVersion(BuildConfig.VERSION_NAME, release.versionTag) && store.autoUpdate.first()) {
+            if (store.updatePostponeVersion.first() == release.versionTag &&
+                System.currentTimeMillis() < store.updatePostponeUntil.first()) return Result.success()
+            try { UpdateInstaller.download(applicationContext, release) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) {
+                android.util.Log.w("TgWsProxy", "[WARN] Background update download failed", e)
+            }
+        }
         return Result.success()
     }
     companion object {

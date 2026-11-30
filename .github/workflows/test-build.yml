@@ -71,22 +71,22 @@ jobs:
           tools="$ANDROID_HOME/build-tools/35.0.0"
           input="app/build/outputs/apk/universal/debug/app-universal-debug.apk"
           mkdir -p dist
-          "$tools/apksigner" sign --ks "$ks" --ks-type PKCS12 --ks-key-alias "$ANDROID_KEY_ALIAS" --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEYSTORE_PASSWORD --out dist/tg-ws-proxy-0.0.5-alpha.apk "$input"
-          "$tools/apksigner" verify --verbose --print-certs dist/tg-ws-proxy-0.0.5-alpha.apk | tee dist/SIGNING-CERTIFICATE.txt
+          "$tools/apksigner" sign --ks "$ks" --ks-type PKCS12 --ks-key-alias "$ANDROID_KEY_ALIAS" --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEYSTORE_PASSWORD --out dist/tg-ws-proxy-0.0.5.1-alpha.apk "$input"
+          "$tools/apksigner" verify --verbose --print-certs dist/tg-ws-proxy-0.0.5.1-alpha.apk | tee dist/SIGNING-CERTIFICATE.txt
           actual="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' dist/SIGNING-CERTIFICATE.txt)"
           test "$actual" = "$expected"
-          "$tools/aapt" dump badging dist/tg-ws-proxy-0.0.5-alpha.apk > "$RUNNER_TEMP/tg-proxy-badging.txt"
-          grep -F "package: name='com.amurcanov.tgwsproxy.dev' versionCode='128' versionName='0.0.5-alpha'" "$RUNNER_TEMP/tg-proxy-badging.txt"
+          "$tools/aapt" dump badging dist/tg-ws-proxy-0.0.5.1-alpha.apk > "$RUNNER_TEMP/tg-proxy-badging.txt"
+          grep -F "package: name='com.amurcanov.tgwsproxy.dev' versionCode='129' versionName='0.0.5.1-alpha'" "$RUNNER_TEMP/tg-proxy-badging.txt"
           if grep -q '^application-debuggable' "$RUNNER_TEMP/tg-proxy-badging.txt"; then
             echo "Distribution APK must not be debuggable."
             exit 1
           fi
-          (cd dist && sha256sum tg-ws-proxy-0.0.5-alpha.apk > SHA256SUMS.txt)
+          (cd dist && sha256sum tg-ws-proxy-0.0.5.1-alpha.apk > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: tg-ws-proxy-android-0.0.5-alpha-signed
+          name: tg-ws-proxy-android-0.0.5.1-alpha-signed
           path: |
-            dist/tg-ws-proxy-0.0.5-alpha.apk
+            dist/tg-ws-proxy-0.0.5.1-alpha.apk
             dist/SHA256SUMS.txt
             dist/SIGNING-CERTIFICATE.txt
           if-no-files-found: error
@@ -101,14 +101,14 @@ jobs:
             echo "Skipping publication of superseded commit."
             exit 0
           fi
-          tag="v0.0.5-alpha"
+          tag="v0.0.5.1-alpha"
           # Confirm that this update uses the certificate of the previous signed APK.
           # Compare the public report when present, otherwise verify the previous APK itself.
           previous_dir="$(mktemp -d "$RUNNER_TEMP/tg-proxy-prev.XXXXXX")"
           trap 'rm -rf "$previous_dir"' EXIT
-          if ! gh release download v0.0.4-alpha --pattern SIGNING-CERTIFICATE.txt --dir "$previous_dir"; then
-            gh release download v0.0.4-alpha --pattern tg-ws-proxy-0.0.4-alpha.apk --dir "$previous_dir"
-            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$previous_dir/tg-ws-proxy-0.0.4-alpha.apk" > "$previous_dir/SIGNING-CERTIFICATE.txt"
+          if ! gh release download v0.0.5-alpha --pattern SIGNING-CERTIFICATE.txt --dir "$previous_dir"; then
+            gh release download v0.0.5-alpha --pattern tg-ws-proxy-0.0.5-alpha.apk --dir "$previous_dir"
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$previous_dir/tg-ws-proxy-0.0.5-alpha.apk" > "$previous_dir/SIGNING-CERTIFICATE.txt"
           fi
           old_cert="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$previous_dir/SIGNING-CERTIFICATE.txt")"
           new_cert="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' dist/SIGNING-CERTIFICATE.txt)"
@@ -116,11 +116,5 @@ jobs:
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release already exists; not overwriting its APK."
           else
-            gh release create "$tag" dist/tg-ws-proxy-0.0.5-alpha.apk --target "$GITHUB_SHA" --prerelease --title "0.0.5-alpha" --notes-file CHANGELOG-0.0.5-alpha.md
+            gh release create "$tag" dist/tg-ws-proxy-0.0.5.1-alpha.apk --target "$GITHUB_SHA" --prerelease --title "0.0.5.1-alpha" --notes-file CHANGELOG-0.0.5.1-alpha.md
           fi
-          # Keep the verification reports as CI artifacts, not public release attachments.
-          for asset in SHA256SUMS.txt SIGNING-CERTIFICATE.txt; do
-            if gh release view v0.0.4-alpha --json assets --jq '.assets[].name' | grep -Fxq "$asset"; then
-              gh release delete-asset v0.0.4-alpha "$asset" --yes
-            fi
-          done

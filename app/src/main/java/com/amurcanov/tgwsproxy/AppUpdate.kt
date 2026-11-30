@@ -47,7 +47,10 @@ fun updateIntervalLabel(hours: Int): String = when (hours) {
 data class AppReleaseInfo(
     val versionTag: String,
     val releaseUrl: String,
-    val source: RemoteVersionSource
+    val source: RemoteVersionSource,
+    val apkUrl: String? = null,
+    val apkSize: Long = 0L,
+    val apkDigest: String? = null
 )
 
 enum class RemoteVersionSource {
@@ -305,10 +308,16 @@ private fun JSONObject.toAppReleaseInfo(): AppReleaseInfo? {
     val releaseUrl = optString("html_url").trim()
     if (versionTag.isBlank() || releaseUrl.isBlank()) return null
 
+    val assets = optJSONArray("assets") ?: return null
+    val apk = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }
+        .firstOrNull { it.optString("name").endsWith(".apk", ignoreCase = true) } ?: return null
     return AppReleaseInfo(
         versionTag = versionTag,
         releaseUrl = releaseUrl,
-        source = RemoteVersionSource.Release
+        source = RemoteVersionSource.Release,
+        apkUrl = apk.optString("browser_download_url"),
+        apkSize = apk.optLong("size"),
+        apkDigest = apk.optString("digest").takeIf { it.startsWith("sha256:") }
     )
 }
 
