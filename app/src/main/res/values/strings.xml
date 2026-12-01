@@ -153,4 +153,9 @@
     <string name="update_download_error">Could not download, verify or open installer. Try again.</string>
     <string name="update_cancel">Cancel</string>
     <string name="update_install">Install</string>
+    <string name="alpha_keep_after_close">Keep running after closing</string>
+    <string name="alpha_keep_after_close_hint">Keep the proxy running when removed from recent apps.</string>
+    <string name="alpha_show_background_notification">Show notification</string>
+    <string name="alpha_show_background_notification_hint">Change Android notification settings. The switch reflects the system setting; Android requires a foreground service notification.</string>
+    <string name="alpha_background_active">Proxy running in background</string>
 </resources>

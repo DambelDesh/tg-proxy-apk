@@ -153,4 +153,9 @@
     <string name="update_download_error">Не удалось скачать, проверить или открыть установку. Повторите попытку.</string>
     <string name="update_cancel">Отмена</string>
     <string name="update_install">Установить</string>
+    <string name="alpha_keep_after_close">Работа после закрытия приложения</string>
+    <string name="alpha_keep_after_close_hint">Не отключать прокси при удалении из списка недавних.</string>
+    <string name="alpha_show_background_notification">Уведомление в шторке</string>
+    <string name="alpha_show_background_notification_hint">Изменить системные настройки уведомлений. Переключатель отражает состояние Android; фоновая служба требует системного уведомления.</string>
+    <string name="alpha_background_active">Прокси работает в фоне</string>
 </resources>

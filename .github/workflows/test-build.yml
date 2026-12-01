@@ -71,22 +71,23 @@ jobs:
           tools="$ANDROID_HOME/build-tools/35.0.0"
           input="app/build/outputs/apk/universal/debug/app-universal-debug.apk"
           mkdir -p dist
-          "$tools/apksigner" sign --ks "$ks" --ks-type PKCS12 --ks-key-alias "$ANDROID_KEY_ALIAS" --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEYSTORE_PASSWORD --out dist/tg-ws-proxy-0.0.6-alpha.apk "$input"
-          "$tools/apksigner" verify --verbose --print-certs dist/tg-ws-proxy-0.0.6-alpha.apk | tee dist/SIGNING-CERTIFICATE.txt
+          "$tools/apksigner" sign --ks "$ks" --ks-type PKCS12 --ks-key-alias "$ANDROID_KEY_ALIAS" --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEYSTORE_PASSWORD --out dist/tg-ws-proxy-0.0.7-alpha-build131.apk "$input"
+          "$tools/apksigner" verify --verbose --print-certs dist/tg-ws-proxy-0.0.7-alpha-build131.apk | tee dist/SIGNING-CERTIFICATE.txt
           actual="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' dist/SIGNING-CERTIFICATE.txt)"
           test "$actual" = "$expected"
-          "$tools/aapt" dump badging dist/tg-ws-proxy-0.0.6-alpha.apk > "$RUNNER_TEMP/tg-proxy-badging.txt"
-          grep -F "package: name='com.amurcanov.tgwsproxy.dev' versionCode='130' versionName='0.0.6-alpha'" "$RUNNER_TEMP/tg-proxy-badging.txt"
+          test "$actual" = "bd7918792f651d97b09089677cabd45b8589e76986635d59cb734ffa928836a9"
+          "$tools/aapt" dump badging dist/tg-ws-proxy-0.0.7-alpha-build131.apk > "$RUNNER_TEMP/tg-proxy-badging.txt"
+          grep -F "package: name='com.amurcanov.tgwsproxy.dev' versionCode='131' versionName='0.0.7-alpha-build131'" "$RUNNER_TEMP/tg-proxy-badging.txt"
           if grep -q '^application-debuggable' "$RUNNER_TEMP/tg-proxy-badging.txt"; then
             echo "Distribution APK must not be debuggable."
             exit 1
           fi
-          (cd dist && sha256sum tg-ws-proxy-0.0.6-alpha.apk > SHA256SUMS.txt)
+          (cd dist && sha256sum tg-ws-proxy-0.0.7-alpha-build131.apk > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: tg-ws-proxy-android-0.0.6-alpha-signed
+          name: tg-ws-proxy-android-0.0.7-alpha-build131-signed
           path: |
-            dist/tg-ws-proxy-0.0.6-alpha.apk
+            dist/tg-ws-proxy-0.0.7-alpha-build131.apk
             dist/SHA256SUMS.txt
             dist/SIGNING-CERTIFICATE.txt
           if-no-files-found: error

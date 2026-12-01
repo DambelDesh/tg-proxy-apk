@@ -1,5 +1,13 @@
 package com.amurcanov.tgwsproxy.ui
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.os.Build
+import android.provider.Settings
+import androidx.core.app.NotificationManagerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -93,6 +101,7 @@ fun SettingsTab(settingsStore: SettingsStore) {
     val savedCustomDomainEnabled by settingsStore.customCfDomainEnabled.collectAsStateWithLifecycle(initialValue = false)
     val savedCustomDomain by settingsStore.customCfDomain.collectAsStateWithLifecycle(initialValue = "")
     val autoStartOnBoot by settingsStore.autoStartOnBoot.collectAsStateWithLifecycle(initialValue = false)
+    val keepAfterTaskRemoved by settingsStore.keepAfterTaskRemoved.collectAsStateWithLifecycle(initialValue = false)
     val savedSecretKey by settingsStore.secretKey.collectAsStateWithLifecycle(initialValue = "LOADING")
 
     if (!isReady) {
@@ -442,11 +451,73 @@ fun SettingsTab(settingsStore: SettingsStore) {
                     }
                 )
             }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.alpha_keep_after_close), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.alpha_keep_after_close_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = keepAfterTaskRemoved, onCheckedChange = { value -> scope.launch { settingsStore.saveKeepAfterTaskRemoved(value) } })
+            }
+            if (keepAfterTaskRemoved) {
+                BackgroundNotificationSetting()
+            }
         }
 
         Spacer(Modifier.height(12.dp))
         BackgroundSettings(settingsStore)
         Spacer(Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun BackgroundNotificationSetting() {
+    val context = LocalContext.current
+    val owner = LocalLifecycleOwner.current
+    val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    fun visible(): Boolean = NotificationManagerCompat.from(context).areNotificationsEnabled() &&
+        (Build.VERSION.SDK_INT < 26 || manager.getNotificationChannel(ProxyService.CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE)
+    var checked by remember { mutableStateOf(visible()) }
+    DisposableEffect(owner, context) {
+        if (Build.VERSION.SDK_INT >= 26 && manager.getNotificationChannel(ProxyService.CHANNEL_ID) == null) {
+            manager.createNotificationChannel(NotificationChannel(ProxyService.CHANNEL_ID,
+                context.getString(R.string.notification_channel_name), NotificationManager.IMPORTANCE_LOW).apply {
+                description = context.getString(R.string.notification_channel_description)
+                setShowBadge(false)
+                setSound(null, null)
+                enableVibration(false)
+                enableLights(false)
+            })
+        }
+        checked = visible()
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) checked = visible()
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(R.string.alpha_show_background_notification), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+            Text(stringResource(R.string.alpha_show_background_notification_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, onCheckedChange = {
+            val intent = if (Build.VERSION.SDK_INT >= 26) {
+                if (NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+                    Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                        .putExtra(Settings.EXTRA_CHANNEL_ID, ProxyService.CHANNEL_ID)
+                } else {
+                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                }
+            } else {
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+            }
+            try { context.startActivity(intent) }
+            catch (_: ActivityNotFoundException) {
+                context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+            }
+        })
     }
 }
 

@@ -88,7 +88,9 @@ class ProxyService : Service() {
     private var lastNotificationAtMs: Long = 0L
     private var notificationStartedAtMs: Long = 0L
     @Volatile
-    private var stopInProgress = false
+    @Volatile private var stopInProgress = false
+    @Volatile private var taskRemoved = false
+    private val nativeLifecycleLock = Any()
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     // Saved intent extras for restart on kill / onTaskRemoved
@@ -115,7 +117,7 @@ class ProxyService : Service() {
         const val EXTRA_SECRET_KEY = "EXTRA_SECRET_KEY"
         
         private const val NOTIFICATION_ID = 101
-        private const val CHANNEL_ID = "TG_WS_Proxy_Service_v4"
+        const val CHANNEL_ID = "TG_WS_Proxy_Service_v4"
         private const val TAG = "ProxyService"
 
         // Wakelock refresh interval (25 min, re-acquire before 30-min timeout)
@@ -242,13 +244,16 @@ class ProxyService : Service() {
                 NativeProxy.setPoolSize(poolSize)
                 NativeProxy.setCfProxyCacheDir(cacheDir.absolutePath)
                 NativeProxy.setCfProxyConfig(cfEnabled, cfPriority, cfDomain)
-                val result = NativeProxy.startProxy(bindIp, port, ips, secretKey, 1)
+                val result = synchronized(nativeLifecycleLock) {
+                    if (stopInProgress) return@Thread
+                    NativeProxy.startProxy(bindIp, port, ips, secretKey, 1)
+                }
                 if (result == 0) {
                     serviceScope.launch {
                         if (!stopInProgress) {
                             updateRunningState(true)
                             _isVerifiedRunning.value = true
-                            updateNotification(getString(R.string.notification_running), force = true)
+                            updateNotification(getString(if (taskRemoved) R.string.alpha_background_active else R.string.notification_running), force = true)
                             Log.i(TAG, "Proxy ready: listening on port $port")
                         }
                     }
@@ -328,6 +333,8 @@ class ProxyService : Service() {
     private fun updateNotification(content: String, force: Boolean = false) {
         val now = System.currentTimeMillis()
         if (!force) {
+            if (taskRemoved && !BackgroundRuntime.activityVisible) return
+            if (BackgroundRuntime.activityVisible) taskRemoved = false
             if (content == lastNotificationContent) return
             if (lastNotificationAtMs != 0L && now - lastNotificationAtMs < profile.notification * 1000L) return
         }
@@ -343,7 +350,7 @@ class ProxyService : Service() {
     }
 
     private fun restartProxy() {
-        if (restartJob?.isActive == true) return
+        if (stopInProgress || restartJob?.isActive == true) return
         if (lastPort <= 0 || lastSecretKey.isEmpty()) {
             Log.w(TAG, "Restart requested without saved proxy configuration")
             return
@@ -430,7 +437,7 @@ class ProxyService : Service() {
         val completed = CompletableDeferred<Unit>()
         Thread({
             try {
-                NativeProxy.stopProxy()
+                synchronized(nativeLifecycleLock) { NativeProxy.stopProxy() }
             } catch (e: Exception) {
                 Log.w(TAG, "StopProxy failed during $reason", e)
             } finally {
@@ -458,10 +465,22 @@ class ProxyService : Service() {
      */
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
-        if (_isRunning.value) {
-            Log.w(TAG, "onTaskRemoved: proxy is running, service stays alive")
-            // The service continues because stopWithTask=false in manifest
-            // No action needed — the service keeps running.
+        serviceScope.launch(Dispatchers.Main) {
+            val keep = try {
+                SettingsStore(this@ProxyService).keepAfterTaskRemoved.first()
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not read background setting", e)
+                false
+            }
+            if (stopInProgress) return@launch
+            if (keep) {
+                taskRemoved = true
+                if (_isRunning.value) updateNotification(getString(R.string.alpha_background_active), force = true)
+                Log.i(TAG, "Task removed: keeping proxy service")
+            } else {
+                UpdateInstaller.clearResume(this@ProxyService)
+                stopProxy()
+            }
         }
     }
 
