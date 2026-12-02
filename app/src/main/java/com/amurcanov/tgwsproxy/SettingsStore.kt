@@ -26,6 +26,7 @@ class SettingsStore(private val context: Context) {
 
     private object Keys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val HELP_TECHNICAL = booleanPreferencesKey("help_technical")
         val IS_DYNAMIC_COLOR = booleanPreferencesKey("is_dynamic_color")
         val THEME_PALETTE = stringPreferencesKey("theme_palette")
         val IS_DC_AUTO = booleanPreferencesKey("is_dc_auto")
@@ -67,6 +68,11 @@ class SettingsStore(private val context: Context) {
         val UPDATE_DIALOG_LAST_ACTION_AT = longPreferencesKey("update_dialog_last_action_at")
         val DIRECT_DC_DEFAULTS_MIGRATED = booleanPreferencesKey("direct_dc_defaults_migrated")
         val DIRECT_DC_DEFAULTS_V2_MIGRATED = booleanPreferencesKey("direct_dc_defaults_v2_migrated")
+    }
+
+    val helpTechnical: Flow<Boolean> = context.dataStore.data.map { it[Keys.HELP_TECHNICAL] ?: false }
+    suspend fun saveHelpTechnical(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.HELP_TECHNICAL] = enabled }
     }
 
     val isReady: Flow<Boolean> = context.dataStore.data.map { true }

@@ -221,12 +221,8 @@ fun SettingsTab(settingsStore: SettingsStore) {
                         fontWeight = FontWeight.SemiBold
                     )
                 }
-                Text(
-                    "IP и Порт",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(start = 8.dp, bottom = 4.dp)
-                )
+                HelpLabel(stringResource(R.string.help_bind_title), HelpTopic.BIND,
+                    modifier = Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                 Surface(
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                     shape = RoundedCornerShape(24.dp),
@@ -278,10 +274,11 @@ fun SettingsTab(settingsStore: SettingsStore) {
                         )
                     }
                 }
+                Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedButton(
                     onClick = { showIpSetupDialog = true },
                     enabled = !cfEnabled && !isRunning,
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    modifier = Modifier.weight(1f).height(48.dp),
                     shape = RoundedCornerShape(24.dp),
                     colors = ButtonDefaults.outlinedButtonColors(
                         containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
@@ -300,6 +297,8 @@ fun SettingsTab(settingsStore: SettingsStore) {
                         Text(stringResource(com.amurcanov.tgwsproxy.R.string.configure_dc_addresses), fontWeight = FontWeight.SemiBold)
                     }
                 }
+                SettingHelpIcon(HelpTopic.DC)
+                }
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
@@ -316,6 +315,7 @@ fun SettingsTab(settingsStore: SettingsStore) {
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.SemiBold
                     )
+                    SettingHelpIcon(HelpTopic.POOL)
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -357,6 +357,7 @@ fun SettingsTab(settingsStore: SettingsStore) {
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.SemiBold
                     )
+                    SettingHelpIcon(HelpTopic.SECRET)
                 }
                 OutlinedTextField(
                     value = secretKeyText,
@@ -394,6 +395,7 @@ fun SettingsTab(settingsStore: SettingsStore) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -408,6 +410,7 @@ fun SettingsTab(settingsStore: SettingsStore) {
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.SemiBold
                     )
+                    SettingHelpIcon(HelpTopic.CF)
                 }
                 Switch(
                     checked = cfEnabled,
@@ -443,6 +446,7 @@ fun SettingsTab(settingsStore: SettingsStore) {
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.SemiBold
                     )
+                    SettingHelpIcon(HelpTopic.BOOT)
                 }
                 Switch(
                     checked = autoStartOnBoot,
@@ -454,7 +458,7 @@ fun SettingsTab(settingsStore: SettingsStore) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.alpha_keep_after_close), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                    HelpLabel(stringResource(R.string.alpha_keep_after_close), HelpTopic.KEEP, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
                     Text(stringResource(R.string.alpha_keep_after_close_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Switch(checked = keepAfterTaskRemoved, onCheckedChange = { value -> scope.launch { settingsStore.saveKeepAfterTaskRemoved(value) } })
@@ -498,7 +502,7 @@ private fun BackgroundNotificationSetting() {
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(stringResource(R.string.alpha_show_background_notification), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+            HelpLabel(stringResource(R.string.alpha_show_background_notification), HelpTopic.SHADE, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
             Text(stringResource(R.string.alpha_show_background_notification_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Switch(checked = checked, onCheckedChange = {
@@ -535,13 +539,16 @@ private fun BackgroundSettings(store: SettingsStore) {
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.alpha_auto_update), Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                HelpLabel(stringResource(R.string.alpha_auto_update), HelpTopic.UPDATE, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 Switch(checked = autoUpdate, onCheckedChange = { value -> scope.launch { store.saveAutoUpdate(value) } })
             }
             Text(stringResource(R.string.alpha_auto_update_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             HorizontalDivider()
-            TextButton(onClick = { expanded = !expanded }) {
-                Text(stringResource(R.string.alpha_background) + if (expanded) " ▲" else " ▼")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { expanded = !expanded }, modifier = Modifier.weight(1f, fill = false)) {
+                    Text(stringResource(R.string.alpha_background) + if (expanded) " ▲" else " ▼")
+                }
+                SettingHelpIcon(HelpTopic.PROFILE)
             }
             if (expanded) {
                 val modes = listOf("performance" to R.string.alpha_performance, "balanced" to R.string.alpha_balanced,
@@ -556,11 +563,20 @@ private fun BackgroundSettings(store: SettingsStore) {
                 }
                 val effective = profile.effective()
                 if (profile.mode == "custom") {
-                    OutlinedTextField(stats, { stats = it.filter(Char::isDigit).take(3) }, label = { Text(stringResource(R.string.alpha_stats)) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                    OutlinedTextField(notification, { notification = it.filter(Char::isDigit).take(3) }, label = { Text(stringResource(R.string.alpha_notification)) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                    OutlinedTextField(pool, { pool = it.filter(Char::isDigit).take(3) }, label = { Text(stringResource(R.string.alpha_pool_check)) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(stats, { stats = it.filter(Char::isDigit).take(3) }, modifier = Modifier.weight(1f), label = { Text(stringResource(R.string.alpha_stats)) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                        SettingHelpIcon(HelpTopic.STATS)
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(notification, { notification = it.filter(Char::isDigit).take(3) }, modifier = Modifier.weight(1f), label = { Text(stringResource(R.string.alpha_notification)) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                        SettingHelpIcon(HelpTopic.NOTIFY)
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(pool, { pool = it.filter(Char::isDigit).take(3) }, modifier = Modifier.weight(1f), label = { Text(stringResource(R.string.alpha_pool_check)) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                        SettingHelpIcon(HelpTopic.CHECK)
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.alpha_wake), Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface)
+                        HelpLabel(stringResource(R.string.alpha_wake), HelpTopic.WAKE, Modifier.weight(1f))
                         Switch(wake, { wake = it })
                     }
                     Button(onClick = { scope.launch { store.saveBackgroundProfile(BackgroundProfile("custom", stats.toIntOrNull() ?: 60, notification.toIntOrNull() ?: 60, pool.toIntOrNull() ?: 30, wake)) } },
@@ -568,10 +584,10 @@ private fun BackgroundSettings(store: SettingsStore) {
                         Text(stringResource(R.string.alpha_apply))
                     }
                 } else {
-                    Text(stringResource(R.string.alpha_stats) + ": " + effective.stats, color = MaterialTheme.colorScheme.onSurface)
-                    Text(stringResource(R.string.alpha_notification) + ": " + effective.notification, color = MaterialTheme.colorScheme.onSurface)
-                    Text(stringResource(R.string.alpha_pool_check) + ": " + effective.poolCheck, color = MaterialTheme.colorScheme.onSurface)
-                    Text(stringResource(R.string.alpha_wake) + ": " + stringResource(if (effective.keepAwake) R.string.alpha_on else R.string.alpha_off), color = MaterialTheme.colorScheme.onSurface)
+                    HelpLabel(stringResource(R.string.alpha_stats) + ": " + effective.stats, HelpTopic.STATS)
+                    HelpLabel(stringResource(R.string.alpha_notification) + ": " + effective.notification, HelpTopic.NOTIFY)
+                    HelpLabel(stringResource(R.string.alpha_pool_check) + ": " + effective.poolCheck, HelpTopic.CHECK)
+                    HelpLabel(stringResource(R.string.alpha_wake) + ": " + stringResource(if (effective.keepAwake) R.string.alpha_on else R.string.alpha_off), HelpTopic.WAKE)
                 }
                 Text(stringResource(R.string.alpha_background_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -717,11 +733,7 @@ private fun IpSetupDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        stringResource(com.amurcanov.tgwsproxy.R.string.experimental_mode),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    HelpLabel(stringResource(R.string.experimental_mode), HelpTopic.EXPERIMENTAL, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
                     Switch(
                         checked = isExperimental,
                         onCheckedChange = onExperimentalChange
