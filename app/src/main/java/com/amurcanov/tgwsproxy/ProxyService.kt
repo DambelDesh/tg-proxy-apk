@@ -87,7 +87,6 @@ class ProxyService : Service() {
     private var lastNotificationContent: String = ""
     private var lastNotificationAtMs: Long = 0L
     private var notificationStartedAtMs: Long = 0L
-    @Volatile
     @Volatile private var stopInProgress = false
     @Volatile private var taskRemoved = false
     private val nativeLifecycleLock = Any()
