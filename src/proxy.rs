@@ -858,6 +858,8 @@ pub async fn bridge_ws<R, W>(
     W: AsyncWriteExt + Unpin + Send + 'static,
 {
     let dc_tag = format!("DC{}{}", dc, if is_media { "m" } else { "" });
+    let ws_id = ws.diag_id;
+    crate::diagnostics::event(format!("ws={} bridge_start dc={} media={} tls={}", ws_id, dc, is_media, ws.secure));
     let ws = Arc::new(ws);
     let last_activity = Arc::new(Mutex::new(std::time::Instant::now()));
     let cancel = Arc::new(tokio::sync::Notify::new());
@@ -912,6 +914,7 @@ pub async fn bridge_ws<R, W>(
             };
             let n = match read_res {
                 Ok(Ok(0)) => {
+                    crate::diagnostics::event(format!("ws={} client_eof", ws_id));
                     // EOF: flush splitter tail
                     if let Some(sp) = splitter.as_mut() {
                         let tail = sp.flush();
@@ -998,7 +1001,15 @@ pub async fn bridge_ws<R, W>(
                         "upstream: timeout".to_string();
                     break;
                 }
-                Err(_) => {
+                Err(e) => {
+                    let kind = match &e {
+                        WsError::Io(io) => format!("io:{:?}", io.kind()),
+                        WsError::Handshake(h) => format!("http:{}", h.status_code),
+                        WsError::Canceled => "canceled".to_string(),
+                        WsError::Timeout => "timeout".to_string(),
+                        WsError::Other(_) => "protocol_or_other".to_string(),
+                    };
+                    crate::diagnostics::event(format!("ws={} read_end {}", ws_id, kind));
                     let cur = close_reason_down_c.lock().await.clone();
                     if cur.is_empty() {
                         *close_reason_down_c.lock().await =
@@ -1008,6 +1019,9 @@ pub async fn bridge_ws<R, W>(
                 }
             };
             let n = data.len();
+            if n > 0 && down_packets_c.load(Ordering::Relaxed) == 0 {
+                crate::diagnostics::event(format!("ws={} first_response_ms={:.0}", ws_id, (now_monotonic() - start) * 1000.0));
+            }
             STATS.bytes_down.fetch_add(n as i64, Ordering::Relaxed);
             down_bytes_c.fetch_add(n as i64, Ordering::Relaxed);
             down_packets_c.fetch_add(1, Ordering::Relaxed);
@@ -1040,6 +1054,7 @@ pub async fn bridge_ws<R, W>(
         }
     };
     let elapsed = now_monotonic() - start;
+    crate::diagnostics::event(format!("ws={} bridge_end dc={} reason={} up_bytes={} down_bytes={} duration_ms={:.0}", ws_id, dc, close_reason, up_bytes.load(Ordering::Relaxed), down_bytes.load(Ordering::Relaxed), elapsed * 1000.0));
     linfo!(
         "[{}] {} WS session closed ({}): ^{}{} ({} pkts) v{}{} ({} pkts) in {:.1}s",
         label,
@@ -1308,6 +1323,7 @@ async fn cfproxy_acquire_ws(
                 cf_route_latency(&base, started.elapsed());
                 clear_cfproxy_429_cooldown(&base);
                 crate::balancer::BALANCER.write().update_domain_for_dc(dc, &base);
+                crate::diagnostics::event(format!("ws={} route={} dc={} media={} tls={} connect_total_ms={}", ws.diag_id, host, dc, is_media, secure, started.elapsed().as_millis()));
                 linfo!(" CF DC{}{} connected (tls={})", dc, m_tag, secure);
                 return Some((ws, base));
             }
@@ -1315,6 +1331,7 @@ async fn cfproxy_acquire_ws(
                 cf_transport_timeout(&base, secure);
                 previous_timeout = true;
                 timeouts += 1;
+                crate::diagnostics::event(format!("route={} dc={} media={} tls={} connect_timeout_ms={}", host, dc, is_media, secure, started.elapsed().as_millis()));
                 lwarn!(" CF {} timeout (tls={}); cooldown 30s", host, secure);
                 if timeouts >= ATTEMPT_TIMEOUTS.len() { break; }
             }

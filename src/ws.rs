@@ -212,6 +212,7 @@ pub struct RawWebSocket {
     frag: tokio::sync::Mutex<Vec<u8>>,
     pub closed: AtomicBool,
     pub secure: bool,
+    pub diag_id: u64,
 }
 
 impl RawWebSocket {
@@ -260,7 +261,9 @@ impl RawWebSocket {
             return Err(WsError::Other("WebSocket closed".to_string()));
         }
         let frame = build_frame(OP_PING, &[], true);
-        self.write_frame(&frame, WS_CONTROL_TIMEOUT).await
+        let result = self.write_frame(&frame, WS_CONTROL_TIMEOUT).await;
+        crate::diagnostics::event(format!("ws={} ping outcome={}", self.diag_id, if result.is_ok() { "sent" } else { "failed" }));
+        result
     }
 
     async fn write_frame(&self, frame: &[u8], timeout: Duration) -> Result<(), WsError> {
@@ -301,6 +304,8 @@ impl RawWebSocket {
             };
             match opcode {
                 OP_CLOSE => {
+                    let code = if payload.len() >= 2 { u16::from_be_bytes([payload[0], payload[1]]) } else { 0 };
+                    crate::diagnostics::event(format!("ws={} peer_close code={}", self.diag_id, code));
                     self.closed.store(true, Ordering::Relaxed);
                     let (code, reason) = parse_close(&payload);
                     ldebug!("WS OP_CLOSE from upstream: code={:?} reason={:?}", code, reason);
@@ -320,7 +325,10 @@ impl RawWebSocket {
                     let _ = self.write_frame(&pong, WS_CONTROL_TIMEOUT).await;
                     continue;
                 }
-                OP_PONG => continue,
+                OP_PONG => {
+                    crate::diagnostics::event(format!("ws={} pong received", self.diag_id));
+                    continue;
+                },
                 OP_CONT | OP_TEXT | OP_BINARY => {
                     let mut frag = self.frag.lock().await;
                     if fin && frag.is_empty() {
@@ -385,6 +393,8 @@ impl RawWebSocket {
             let (opcode, payload, fin) = frame;
             match opcode {
                 OP_CLOSE => {
+                    let code = if payload.len() >= 2 { u16::from_be_bytes([payload[0], payload[1]]) } else { 0 };
+                    crate::diagnostics::event(format!("ws={} peer_close code={}", self.diag_id, code));
                     self.closed.store(true, Ordering::Relaxed);
                     let mut close_payload = payload;
                     if close_payload.len() > 2 {
@@ -402,7 +412,10 @@ impl RawWebSocket {
                     let _ = self.write_frame(&pong, WS_CONTROL_TIMEOUT).await;
                     continue;
                 }
-                OP_PONG => continue,
+                OP_PONG => {
+                    crate::diagnostics::event(format!("ws={} pong received", self.diag_id));
+                    continue;
+                },
                 OP_CONT | OP_TEXT | OP_BINARY => {
                     let mut frag = self.frag.lock().await;
                     if fin && frag.is_empty() {
@@ -662,6 +675,7 @@ async fn handshake_tls(
             writer: tokio::sync::Mutex::new(WsWriter::Tls(write_half)),
             frag: tokio::sync::Mutex::new(Vec::new()),
             closed: AtomicBool::new(false),
+            diag_id: crate::diagnostics::id(),
             secure: true,
         });
     }
@@ -702,6 +716,7 @@ async fn handshake_plain(
             writer: tokio::sync::Mutex::new(WsWriter::Plain(write_half)),
             frag: tokio::sync::Mutex::new(Vec::new()),
             closed: AtomicBool::new(false),
+            diag_id: crate::diagnostics::id(),
             secure: false,
         });
     }
@@ -826,16 +841,20 @@ async fn ws_connect_inner(
         Err(_) => format!("{}:{}", dial_addr, port),
     };
 
+    let mut stage = crate::diagnostics::Stage::new(domain, secure, if dial_addr.parse::<IpAddr>().is_ok() { "tcp" } else { "system_dns_tcp" });
     let raw_conn = match tokio::time::timeout(timeout, TcpStream::connect(&target_addr)).await {
-        Ok(Ok(c)) => c,
-        Ok(Err(e)) => return Err(WsError::Io(e)),
-        Err(_) => return Err(WsError::Timeout),
+        Ok(Ok(c)) => { stage.finish("ok"); c },
+        Ok(Err(e)) => { stage.finish(&format!("{:?}", e.kind())); return Err(WsError::Io(e)); },
+        Err(_) => { stage.finish("timeout"); return Err(WsError::Timeout); },
     };
     set_sock_opts(&raw_conn);
 
     if !secure {
         let (read_half, write_half) = tokio::io::split(raw_conn);
-        return handshake_plain(read_half, write_half, domain, path, timeout).await;
+        let mut stage = crate::diagnostics::Stage::new(domain, secure, "ws_upgrade");
+        let result = handshake_plain(read_half, write_half, domain, path, timeout).await;
+        stage.finish(if result.is_ok() { "ok" } else { "failed" });
+        return result;
     }
 
     let sni_name = sni.unwrap_or(domain);
@@ -849,23 +868,29 @@ async fn ws_connect_inner(
     let sni_server = server_name(sni_name);
 
     let handshake_timeout = ws_handshake_timeout(timeout);
+    let mut stage = crate::diagnostics::Stage::new(domain, secure, "tls");
     let tls_conn =
         match tokio::time::timeout(handshake_timeout, connector.connect(sni_server, raw_conn)).await {
-            Ok(Ok(c)) => c,
+            Ok(Ok(c)) => { stage.finish("ok"); c },
             Ok(Err(e)) => {
+                stage.finish(&format!("{:?}", e.kind()));
                 if e.kind() != std::io::ErrorKind::ConnectionReset {
                     ldebug!(" ws tls fail {} via {}: {}", domain, dial_addr, e);
                 }
                 return Err(WsError::Io(e));
             }
             Err(_) => {
+                stage.finish("timeout");
                 ldebug!(" ws tls fail {} via {}: timeout", domain, dial_addr);
                 return Err(WsError::Timeout);
             }
         };
 
     let (read_half, write_half) = tokio::io::split(tls_conn);
-    handshake_tls(read_half, write_half, domain, path, timeout).await
+    let mut stage = crate::diagnostics::Stage::new(domain, secure, "ws_upgrade");
+    let result = handshake_tls(read_half, write_half, domain, path, timeout).await;
+    stage.finish(if result.is_ok() { "ok" } else { "failed" });
+    result
 }
 
 // wsConnect: пытается ip, при необходимости резолвит DoH

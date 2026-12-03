@@ -595,7 +595,10 @@ pub async fn cf_connect_domain(
             Ok(ws) => Ok(ws),
             Err(err) if err.is_timeout() || err.handshake_status().is_some() => Err(err),
             Err(err) => {
-                if let Some(ip) = resolve_doh(domain).await {
+                let mut stage = crate::diagnostics::Stage::new(domain, secure, "doh");
+                let resolved = resolve_doh(domain).await;
+                stage.finish(if resolved.is_some() { "ok" } else { "no_result" });
+                if let Some(ip) = resolved {
                     ws_connect_once_full(&ip, domain, path, timeout, None, secure).await
                 } else { Err(err) }
             }

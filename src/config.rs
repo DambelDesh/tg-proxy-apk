@@ -478,7 +478,7 @@ fn android_log_line(_line: &str) {}
 
 // Цензура доменов в логах — аналог DomainCensorFilter из proxy/utils.py:
 // telegram.org и *.telegram.org не маскируем, остальное частично маскируем.
-fn censor_domains(msg: &str) -> String {
+pub(crate) fn censor_domains(msg: &str) -> String {
     let mut out = String::with_capacity(msg.len());
     let bytes = msg.as_bytes();
     let mut i = 0;

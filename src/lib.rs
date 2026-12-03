@@ -5,6 +5,7 @@ pub mod faketls;
 pub mod proxy;
 pub mod ws;
 mod transport_policy;
+mod diagnostics;
 pub mod balancer;
 
 use config::*;
@@ -307,6 +308,11 @@ pub unsafe extern "C" fn SetSecret(c_secret: *const c_char) {
         return;
     }
     *PROXY_SECRET.write() = s;
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn GetDiagnostics() -> *mut c_char {
+    CString::new(diagnostics::snapshot()).unwrap_or_default().into_raw()
 }
 
 #[unsafe(no_mangle)]

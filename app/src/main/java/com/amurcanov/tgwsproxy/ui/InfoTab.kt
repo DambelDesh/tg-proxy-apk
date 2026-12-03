@@ -4,6 +4,10 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import com.amurcanov.tgwsproxy.NativeProxy
+import com.amurcanov.tgwsproxy.ProxyService
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -143,7 +147,10 @@ fun InfoTab(settingsStore: SettingsStore) {
     val savedCustomCfDomain by settingsStore.customCfDomain.collectAsStateWithLifecycle(initialValue = "")
     val updateLatestVersion by settingsStore.updateLatestVersion.collectAsStateWithLifecycle(initialValue = "")
     val updateLastError by settingsStore.updateLastError.collectAsStateWithLifecycle(initialValue = "")
-    val currentLogs by LogManager.logs.collectAsStateWithLifecycle()
+    val profile by settingsStore.backgroundProfile.collectAsStateWithLifecycle(initialValue = com.amurcanov.tgwsproxy.BackgroundProfile())
+    val keepAfterClose by settingsStore.keepAfterTaskRemoved.collectAsStateWithLifecycle(initialValue = false)
+    val autostart by settingsStore.autoStartOnBoot.collectAsStateWithLifecycle(initialValue = false)
+    val autoUpdate by settingsStore.autoUpdate.collectAsStateWithLifecycle(initialValue = true)
     val currentVersion = remember { "v${BuildConfig.VERSION_NAME.removePrefix("v")}" }
     val scrollState = rememberScrollState()
     val updateStatusSubtitle = when {
@@ -154,15 +161,7 @@ fun InfoTab(settingsStore: SettingsStore) {
         updateLastError.isNotBlank() -> stringResource(R.string.update_last_check_failed)
         else -> stringResource(R.string.update_check_manually)
     }
-    val reportText = buildSupportReport(
-        port = savedPort,
-        poolSize = savedPoolSize,
-        cfEnabled = savedCfEnabled,
-        customCfDomainEnabled = savedCustomCfDomainEnabled,
-        customCfDomain = savedCustomCfDomain,
-        logs = currentLogs,
-        context = context
-    )
+    // Generate the expanded report only on user request, not on recomposition.
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
@@ -244,6 +243,12 @@ fun InfoTab(settingsStore: SettingsStore) {
                     modifier = Modifier.weight(1f),
                     onClick = {
                         val clipboard = context.getSystemService(ClipboardManager::class.java)
+                        val reportText = buildSupportReport(
+                            port = savedPort, poolSize = savedPoolSize, cfEnabled = savedCfEnabled,
+                            customCfDomainEnabled = savedCustomCfDomainEnabled, customCfDomain = savedCustomCfDomain,
+                            logs = LogManager.logs.value, context = context, profile = profile,
+                            keepAfterClose = keepAfterClose, autostart = autostart, autoUpdate = autoUpdate
+                        )
                         clipboard?.setPrimaryClip(ClipData.newPlainText("TgWsProxy Report", reportText))
                         Toast.makeText(context, context.getString(R.string.report_copied), Toast.LENGTH_SHORT).show()
                     },
@@ -1034,6 +1039,11 @@ private fun SupportAccentCard(onClick: () -> Unit) {
     }
 }
 
+private fun safeDiagnosticLine(line: String): String = line
+    .replace(Regex("""(?i)(?:tg://|https?://)[^\s]+"""), "[link hidden]")
+    .replace(Regex("(?i)[0-9a-f]{32,}"), "[hex hidden]")
+    .take(500)
+
 private fun buildSupportReport(
     port: String,
     poolSize: Int,
@@ -1041,7 +1051,11 @@ private fun buildSupportReport(
     customCfDomainEnabled: Boolean,
     customCfDomain: String,
     logs: List<LogEntry>,
-    context: Context
+    context: Context,
+    profile: com.amurcanov.tgwsproxy.BackgroundProfile,
+    keepAfterClose: Boolean,
+    autostart: Boolean,
+    autoUpdate: Boolean
 ): String {
     val androidVersion = Build.VERSION.RELEASE ?: "?"
     val sdkInt = Build.VERSION.SDK_INT
@@ -1072,7 +1086,7 @@ private fun buildSupportReport(
     }
     val mode = if (cfEnabled) "Cloudflare" else context.getString(R.string.report_mode_direct)
     val cfDomainLine = if (cfEnabled && customCfDomainEnabled && customCfDomain.isNotBlank()) {
-        "\n${context.getString(R.string.report_cf_domain, customCfDomain.trim())}"
+        "\nCustom CF domain: configured (hidden)"
     } else {
         ""
     }
@@ -1080,7 +1094,7 @@ private fun buildSupportReport(
     val recentErrors = logs
         .asReversed()
         .filter { it.priority >= 5 }
-        .take(10)
+        .take(50)
 
     val errorsBlock = if (recentErrors.isEmpty()) {
         context.getString(R.string.none_lower)
@@ -1091,7 +1105,7 @@ private fun buildSupportReport(
                 5 -> "WARN"
                 else -> "INFO"
             }
-            "- [$level] ${entry.message}${if (entry.count > 1) " (x${entry.count})" else ""}"
+            "- [$level] ${safeDiagnosticLine(entry.message)}${if (entry.count > 1) " (x${entry.count})" else ""}"
         }
     }
 
@@ -1121,9 +1135,25 @@ private fun buildSupportReport(
         appendLine()
         val exits = context.getSharedPreferences("exit_diagnostics", Context.MODE_PRIVATE)
         val exitTime = exits.getLong("last", 0)
-        if (exitTime > 0) appendLine("Previous process exit: reason=${exits.getInt("reason", -1)}, time=$exitTime")
+        if (exitTime > 0) appendLine("Previous process exit: reason=${exits.getInt("reason", -1)}, status=${exits.getInt("status", -1)}, PSS_KB=${exits.getLong("pss_kb", -1)}, RSS_KB=${exits.getLong("rss_kb", -1)}, time=$exitTime")
+        val effective = profile.effective()
+        appendLine("Report time (epoch ms): ${System.currentTimeMillis()}")
+        appendLine("Background profile: ${effective.mode}; stats=${effective.stats}s; notification=${effective.notification}s; pool_check=${effective.poolCheck}s; WakeLock=${effective.keepAwake}")
+        appendLine("Keep after close=$keepAfterClose; autostart=$autostart; auto_update=$autoUpdate")
+        appendLine("Proxy running=${ProxyService.isRunning.value}; verified=${ProxyService.isVerifiedRunning.value}")
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        if (Build.VERSION.SDK_INT >= 23) {
+            val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+            val transports = listOf(NetworkCapabilities.TRANSPORT_WIFI to "Wi-Fi", NetworkCapabilities.TRANSPORT_CELLULAR to "cellular",
+                NetworkCapabilities.TRANSPORT_ETHERNET to "ethernet", NetworkCapabilities.TRANSPORT_VPN to "VPN").filter { caps?.hasTransport(it.first) == true }.joinToString { it.second }
+            appendLine("Network: $transports; validated=${caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)}")
+        }
+        appendLine("Native stats: " + runCatching { NativeProxy.getStats() }.getOrNull().orEmpty())
         appendLine(context.getString(R.string.report_recent_errors))
-        append(errorsBlock)
+        appendLine(errorsBlock)
+        appendLine()
+        appendLine("Network diagnostics (last 256 events, epoch seconds; process-local):")
+        appendLine(runCatching { NativeProxy.getDiagnostics() }.getOrNull()?.ifBlank { "No events captured" } ?: "Unavailable")
     }.trim()
 }
 

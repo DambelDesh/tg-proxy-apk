@@ -75,8 +75,9 @@ class ProxyService : Service() {
                 val am = getSystemService(ACTIVITY_SERVICE) as ActivityManager
                 val info = am.getHistoricalProcessExitReasons(packageName, 0, 1).firstOrNull() ?: return
                 val prefs = getSharedPreferences("exit_diagnostics", MODE_PRIVATE)
-                if (prefs.getLong("last", 0) != info.timestamp) {
-                    prefs.edit().putLong("last", info.timestamp).putInt("reason", info.reason).apply()
+                if (prefs.getLong("last", 0) != info.timestamp || !prefs.contains("status")) {
+                    prefs.edit().putLong("last", info.timestamp).putInt("reason", info.reason)
+                        .putInt("status", info.status).putLong("pss_kb", info.pss).putLong("rss_kb", info.rss).apply()
                     Log.w("TgWsProxy", "[WARN] Previous process exit: reason=${info.reason}, status=${info.status}, time=${info.timestamp}")
                 }
             } catch (e: Exception) { Log.w(TAG, "Exit diagnostics unavailable", e) }

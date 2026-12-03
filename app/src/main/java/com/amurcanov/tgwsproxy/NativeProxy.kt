@@ -25,6 +25,7 @@ interface ProxyLibrary : Library {
     fun SetProxyProtocol(v: Int)
     fun GetSecretWithPrefix(): Pointer?
     fun GetStats(): Pointer?
+    fun GetDiagnostics(): Pointer?
     fun FreeString(p: Pointer)
 }
 
@@ -88,6 +89,11 @@ object NativeProxy {
         val res = ptr.getString(0)
         ProxyLibrary.INSTANCE.FreeString(ptr)
         return res
+    }
+
+    fun getDiagnostics(): String? {
+        val ptr = ProxyLibrary.INSTANCE.GetDiagnostics() ?: return null
+        return try { ptr.getString(0) } finally { ProxyLibrary.INSTANCE.FreeString(ptr) }
     }
 
     fun getStats(): String? {
