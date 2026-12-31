@@ -10,7 +10,6 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
-import android.app.ActivityManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkRequest
@@ -30,7 +29,7 @@ import java.net.ServerSocket
 
 class ProxyService : Service() {
 
-    private var wakeLock: PowerManager.WakeLock? = null
+    @Volatile private var wakeLock: PowerManager.WakeLock? = null
     private var profileJob: Job? = null
     @Volatile private var profile = BackgroundProfile()
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -40,6 +39,11 @@ class ProxyService : Service() {
     private var wakeTotalMs = 0L
     private var lastHealthCheckMs = 0L
     private var lastRecoveryMs = 0L
+    private var lastCheckpointMs = 0L
+    @Volatile private var destroyed = false
+    @Volatile private var startInProgress = false
+    private var recoveryLoadJob: Job? = null
+    private var foregroundActive = false
 
     @Synchronized private fun syncNetwork() {
         val manager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -52,6 +56,15 @@ class ProxyService : Service() {
         if (changed) {
             try { NativeProxy.setNetworkState(available, true) }
             catch (e: Throwable) { Log.w(TAG, "Network state unavailable", e) }
+            val caps = if (Build.VERSION.SDK_INT >= 23) manager.getNetworkCapabilities(network) else null
+            val transport = when {
+                caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true -> "wifi"
+                caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true -> "cellular"
+                caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true -> "ethernet"
+                caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true -> "vpn"
+                else -> "unknown"
+            }
+            LifecycleDiagnostics.event(this, "network_changed available=$available transport=$transport validated=${caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)}")
             Log.i(TAG, "Network changed: available=$available")
         }
     }
@@ -69,20 +82,6 @@ class ProxyService : Service() {
             syncNetwork()
         } catch (e: Exception) { Log.w(TAG, "Network monitoring unavailable", e) }
     }
-    private fun logPreviousExit() {
-        if (Build.VERSION.SDK_INT >= 30) {
-            try {
-                val am = getSystemService(ACTIVITY_SERVICE) as ActivityManager
-                val info = am.getHistoricalProcessExitReasons(packageName, 0, 1).firstOrNull() ?: return
-                val prefs = getSharedPreferences("exit_diagnostics", MODE_PRIVATE)
-                if (prefs.getLong("last", 0) != info.timestamp || !prefs.contains("status")) {
-                    prefs.edit().putLong("last", info.timestamp).putInt("reason", info.reason)
-                        .putInt("status", info.status).putLong("pss_kb", info.pss).putLong("rss_kb", info.rss).apply()
-                    Log.w("TgWsProxy", "[WARN] Previous process exit: reason=${info.reason}, status=${info.status}, time=${info.timestamp}")
-                }
-            } catch (e: Exception) { Log.w(TAG, "Exit diagnostics unavailable", e) }
-        }
-    }
     private var statsJob: Job? = null
     private var restartJob: Job? = null
     private var lastNotificationContent: String = ""
@@ -90,7 +89,6 @@ class ProxyService : Service() {
     private var notificationStartedAtMs: Long = 0L
     @Volatile private var stopInProgress = false
     @Volatile private var taskRemoved = false
-    private val nativeLifecycleLock = Any()
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     // Saved intent extras for restart on kill / onTaskRemoved
@@ -115,6 +113,7 @@ class ProxyService : Service() {
         const val EXTRA_CFPROXY_PRIORITY = "EXTRA_CFPROXY_PRIORITY"
         const val EXTRA_CFPROXY_DOMAIN = "EXTRA_CFPROXY_DOMAIN"
         const val EXTRA_SECRET_KEY = "EXTRA_SECRET_KEY"
+        const val EXTRA_RECOVERY = "EXTRA_RECOVERY"
         
         private const val NOTIFICATION_ID = 101
         const val CHANNEL_ID = "TG_WS_Proxy_Service_v4"
@@ -129,6 +128,17 @@ class ProxyService : Service() {
         private const val NOTIFICATION_MIN_UPDATE_MS = 3_000L
         private const val NATIVE_STOP_WAIT_MS = 3_000L
 
+        // One owner and lock for the native listener across recreated Service instances.
+        private val nativeLifecycleLock = Any()
+        private var nativeOwner: ProxyService? = null
+        @Volatile private var currentService: ProxyService? = null
+        private val _serviceAlive = MutableStateFlow(false)
+        val serviceAlive: StateFlow<Boolean> = _serviceAlive
+        private val _isStarting = MutableStateFlow(false)
+        val isStarting: StateFlow<Boolean> = _isStarting
+        private val _activeProxyUrl = MutableStateFlow<String?>(null)
+        val activeProxyUrl: StateFlow<String?> = _activeProxyUrl
+        fun wakeLockHeld(): Boolean = currentService?.wakeLock?.isHeld == true
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning
         private val _isVerifiedRunning = MutableStateFlow(false)
@@ -137,46 +147,127 @@ class ProxyService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        currentService = this
+        _serviceAlive.value = true
+        LifecycleDiagnostics.event(this, "service_created desired=${LifecycleDiagnostics.wanted(this)}")
         createNotificationChannel()
-        logPreviousExit()
         observeNetwork()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val replay = (flags and (START_FLAG_REDELIVERY or START_FLAG_RETRY)) != 0
+        val command = when (intent?.action) {
+            ACTION_START -> "start"
+            ACTION_STOP -> "stop"
+            ACTION_RESTART -> "restart"
+            null -> "system_restore"
+            else -> "unknown"
+        }
+        LifecycleDiagnostics.event(this, "service_command=$command replay=$replay")
         when (intent?.action) {
             ACTION_START -> {
-                LogManager.clearLogs()
-                val bindIp = intent.getStringExtra(EXTRA_BIND_IP) ?: "127.0.0.1"
-                val port = intent.getIntExtra(EXTRA_PORT, 1443)
-                val ips = intent.getStringExtra(EXTRA_IPS) ?: ""
-                val poolSize = intent.getIntExtra(EXTRA_POOL_SIZE, 4)
-                val cfEnabled = intent.getBooleanExtra(EXTRA_CFPROXY_ENABLED, true)
-                val cfPriority = intent.getBooleanExtra(EXTRA_CFPROXY_PRIORITY, true)
-                val cfDomain = intent.getStringExtra(EXTRA_CFPROXY_DOMAIN) ?: ""
-                val secretKey = intent.getStringExtra(EXTRA_SECRET_KEY) ?: ""
-                startProxy(bindIp, port, ips, poolSize, cfEnabled, cfPriority, cfDomain, secretKey)
+                if (stopInProgress || destroyed) return START_NOT_STICKY
+                if (_isRunning.value || startInProgress || recoveryLoadJob?.isActive == true || restartJob?.isActive == true) return START_STICKY
+                val recovery = replay || intent.getBooleanExtra(EXTRA_RECOVERY, false)
+                if (!promoteToForeground()) {
+                    stopSelf(startId)
+                    return START_NOT_STICKY
+                }
+                if (recovery) {
+                    if (!LifecycleDiagnostics.reserveRecovery(this, "activity_or_redelivery")) {
+                        stopSelf(startId)
+                        return START_NOT_STICKY
+                    }
+                } else {
+                    LifecycleDiagnostics.setWanted(this, true, "explicit_start")
+                    LogManager.clearLogs()
+                }
+                applyStartIntent(intent, recovery)
             }
             ACTION_STOP -> {
+                LifecycleDiagnostics.setWanted(this, false, "manual_stop")
                 UpdateInstaller.clearResume(this)
-                stopProxy()
+                stopProxy("manual_stop", clearWanted = false)
+                return START_NOT_STICKY
             }
             ACTION_RESTART -> {
-                restartProxy()
-            }
-            null -> {
-                // Service restarted by system after being killed (START_REDELIVER_INTENT)
-                // If we had saved params, try to restart
-                if (lastPort > 0 && lastSecretKey.isNotEmpty()) {
-                    Log.w(TAG, "Service restarted by system, re-starting proxy")
-                    startProxy(lastBindIp, lastPort, lastIps, lastPoolSize, lastCfEnabled, lastCfPriority, lastCfDomain, lastSecretKey)
-                } else {
-                    stopSelf()
+                if (!LifecycleDiagnostics.wanted(this)) {
+                    stopSelf(startId)
+                    return START_NOT_STICKY
                 }
+                if (lastSecretKey.isEmpty()) restoreFromSettings("restart_command", startId)
+                else restartProxy("manual_restart")
+            }
+            null -> restoreFromSettings("system_restart", startId)
+            else -> {
+                if (!_isRunning.value && !startInProgress) stopSelf(startId)
+                return if (_isRunning.value || startInProgress) START_STICKY else START_NOT_STICKY
             }
         }
-        // START_REDELIVER_INTENT: if the system kills the service, it will restart it
-        // and re-deliver the last intent, so we don't lose the config.
-        return START_REDELIVER_INTENT
+        return if (LifecycleDiagnostics.wanted(this)) START_STICKY else START_NOT_STICKY
+    }
+
+    private fun applyStartIntent(intent: Intent, recovery: Boolean) {
+        startProxy(
+            intent.getStringExtra(EXTRA_BIND_IP) ?: "127.0.0.1",
+            intent.getIntExtra(EXTRA_PORT, 1443),
+            intent.getStringExtra(EXTRA_IPS) ?: "",
+            intent.getIntExtra(EXTRA_POOL_SIZE, 4),
+            intent.getBooleanExtra(EXTRA_CFPROXY_ENABLED, true),
+            intent.getBooleanExtra(EXTRA_CFPROXY_PRIORITY, true),
+            intent.getStringExtra(EXTRA_CFPROXY_DOMAIN) ?: "",
+            intent.getStringExtra(EXTRA_SECRET_KEY) ?: "",
+            recovery
+        )
+    }
+
+    private fun promoteToForeground(): Boolean {
+        if (foregroundActive) return true
+        notificationStartedAtMs = System.currentTimeMillis()
+        lastNotificationContent = getString(R.string.notification_starting)
+        lastNotificationAtMs = notificationStartedAtMs
+        return try {
+            val notification = createNotification(lastNotificationContent)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            foregroundActive = true
+            true
+        } catch (e: Exception) {
+            LifecycleDiagnostics.event(this, "foreground_promotion_failed type=${e.javaClass.simpleName}")
+            false
+        }
+    }
+
+    private fun restoreFromSettings(source: String, startId: Int) {
+        if (destroyed || stopInProgress || _isRunning.value || startInProgress || recoveryLoadJob?.isActive == true) return
+        if (!LifecycleDiagnostics.reserveRecovery(this, source)) {
+            stopSelf(startId)
+            return
+        }
+        _isStarting.value = true
+        if (!promoteToForeground()) {
+            _isStarting.value = false
+            stopSelf(startId)
+            return
+        }
+        recoveryLoadJob = serviceScope.launch(Dispatchers.Main) {
+            try {
+                val restored = ProxyController.buildStartIntent(this@ProxyService, recovering = true)
+                if (destroyed || stopInProgress || !LifecycleDiagnostics.wanted(this@ProxyService)) return@launch
+                if (restored == null) {
+                    LifecycleDiagnostics.event(this@ProxyService, "restore_settings_invalid")
+                    stopProxy("restore_settings_invalid", clearWanted = true)
+                } else applyStartIntent(restored, true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LifecycleDiagnostics.event(this@ProxyService, "restore_settings_failed type=${e.javaClass.simpleName}")
+                stopProxy("restore_settings_failed", clearWanted = false)
+            }
+        }
     }
 
     private fun isPortAvailable(bindIp: String, port: Int): Boolean {
@@ -195,11 +286,22 @@ class ProxyService : Service() {
 
     private fun startProxy(bindIp: String, port: Int, ips: String, poolSize: Int = 4,
                            cfEnabled: Boolean = true, cfPriority: Boolean = true,
-                           cfDomain: String = "", secretKey: String = "") {
-        if (_isRunning.value || stopInProgress) return
+                           cfDomain: String = "", secretKey: String = "", recovering: Boolean = false) {
+        if (_isRunning.value || startInProgress || stopInProgress || destroyed) return
+        if (!LifecycleDiagnostics.wanted(this)) {
+            stopProxy("start_cancelled", clearWanted = false)
+            return
+        }
+        if (!ProxySecret.isValid(secretKey) || port !in 1..65535) {
+            LifecycleDiagnostics.event(this, "native_start_rejected invalid_configuration")
+            stopProxy("invalid_configuration", clearWanted = true)
+            return
+        }
+        startInProgress = true
+        _isStarting.value = true
         _isVerifiedRunning.value = false
+        _activeProxyUrl.value = null
 
-        // Save params for restart
         lastBindIp = bindIp
         lastPort = port
         lastIps = ips
@@ -208,69 +310,71 @@ class ProxyService : Service() {
         lastCfPriority = cfPriority
         lastCfDomain = cfDomain
         lastSecretKey = secretKey
-        notificationStartedAtMs = System.currentTimeMillis()
-        lastNotificationContent = getString(R.string.notification_starting)
-        lastNotificationAtMs = notificationStartedAtMs
-
-        val notification = createNotification(lastNotificationContent)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        if (!promoteToForeground()) {
+            startInProgress = false
+            _isStarting.value = false
+            stopProxy("foreground_promotion_failed", clearWanted = !recovering)
+            return
         }
+        LifecycleDiagnostics.event(this, "native_start_requested recovery=$recovering")
 
-        stopInProgress = false
-        
-        // Start Go proxy in a separate thread with error handling
         Thread({
-            val canObtainPort = isPortAvailable(bindIp, port)
-            if (!canObtainPort) {
-                val str = getString(R.string.port_is_not_available, port)
-                serviceScope.launch(Dispatchers.Main) {
-                    Toast.makeText(this@ProxyService, str, Toast.LENGTH_SHORT).show()
-                    updateNotification(str, force = true)
-                    stopProxy()
-                }
-                return@Thread
-            }
-
+            var prefix: String? = null
             try {
                 val initial = runBlocking { SettingsStore(this@ProxyService).backgroundProfile.first() }.effective()
-                NativeProxy.setPoolCheckSeconds(initial.poolCheck)
-                NativeProxy.setPoolSize(poolSize)
-                NativeProxy.setCfProxyCacheDir(cacheDir.absolutePath)
-                NativeProxy.setCfProxyConfig(cfEnabled, cfPriority, cfDomain)
                 val result = synchronized(nativeLifecycleLock) {
-                    if (stopInProgress) return@Thread
-                    NativeProxy.startProxy(bindIp, port, ips, secretKey, 1)
+                    if (stopInProgress || destroyed || !LifecycleDiagnostics.wanted(this)) return@Thread
+                    if (nativeOwner != null && nativeOwner !== this) {
+                        NativeProxy.stopProxy()
+                        nativeOwner = null
+                        LifecycleDiagnostics.event(this, "orphan_native_cleaned")
+                    }
+                    if (!isPortAvailable(bindIp, port)) {
+                        -3
+                    } else {
+                        NativeProxy.setPoolCheckSeconds(initial.poolCheck)
+                        NativeProxy.setPoolSize(poolSize)
+                        NativeProxy.setCfProxyCacheDir(cacheDir.absolutePath)
+                        NativeProxy.setCfProxyConfig(cfEnabled, cfPriority, cfDomain)
+                        val code = NativeProxy.startProxy(bindIp, port, ips, secretKey, 1)
+                        if (code == 0) {
+                            nativeOwner = this
+                            prefix = NativeProxy.getSecretWithPrefix()
+                            if (prefix == null || !ProxySecret.matchesNative(secretKey, prefix!!)) -4 else 0
+                        } else code
+                    }
                 }
-                if (result == 0) {
-                    serviceScope.launch {
-                        if (!stopInProgress) {
-                            updateRunningState(true)
-                            _isVerifiedRunning.value = true
-                            updateNotification(getString(if (taskRemoved) R.string.alpha_background_active else R.string.notification_running), force = true)
-                            Log.i(TAG, "Proxy ready: listening on port $port")
+                serviceScope.launch(Dispatchers.Main) {
+                    if (stopInProgress || destroyed) return@launch
+                    startInProgress = false
+                    if (result == 0 && LifecycleDiagnostics.wanted(this@ProxyService)) {
+                        val encodedHost = android.net.Uri.encode(bindIp)
+                        _activeProxyUrl.value = "https://t.me/proxy?server=$encodedHost&port=$port&secret=$prefix"
+                        updateRunningState(true)
+                        _isVerifiedRunning.value = true
+                        _isStarting.value = false
+                        LifecycleDiagnostics.markReady(this@ProxyService)
+                        updateNotification(getString(if (taskRemoved) R.string.alpha_background_active else R.string.notification_running), force = true)
+                        Log.i(TAG, "Proxy ready: listening on port $port")
+                    } else if (result != 0) {
+                        LifecycleDiagnostics.event(this@ProxyService, "native_start_failed code=$result recovery=$recovering")
+                        val message = when (result) {
+                            -3 -> getString(R.string.port_is_not_available, port)
+                            -4 -> getString(R.string.invalid_proxy_secret)
+                            else -> getString(R.string.notification_start_error_code, result)
                         }
-                    }
-                } else {
-                    Log.e(TAG, "StartProxy returned error code: $result")
-                    serviceScope.launch {
-                        updateNotification(getString(R.string.notification_start_error_code, result), force = true)
-                        delay(3000.milliseconds)
-                        stopProxy()
-                    }
+                        Toast.makeText(this@ProxyService, message, Toast.LENGTH_SHORT).show()
+                        updateNotification(message, force = true)
+                        stopProxy("native_start_failed", clearWanted = !recovering || result == -4)
+                    } else stopProxy("start_cancelled", clearWanted = false)
                 }
             } catch (e: Throwable) {
-                Log.e(TAG, "Failed to start proxy via JNA", e)
-                serviceScope.launch {
-                    updateNotification(getString(R.string.notification_error, e.message ?: ""), force = true)
-                    delay(3000.milliseconds)
-                    stopProxy()
+                Log.e(TAG, "Failed to start native proxy: ${e.javaClass.simpleName}")
+                serviceScope.launch(Dispatchers.Main) {
+                    if (stopInProgress || destroyed) return@launch
+                    startInProgress = false
+                    LifecycleDiagnostics.event(this@ProxyService, "native_start_exception type=${e.javaClass.simpleName}")
+                    stopProxy("native_start_exception", clearWanted = !recovering)
                 }
             }
         }, "ProxyStart").apply {
@@ -278,13 +382,13 @@ class ProxyService : Service() {
             start()
         }
 
-                    // Don't stop — it might start slightly later; let the user decide
         // Stats updater. Notification updates are throttled so the system keeps
         // a stable foreground entry instead of constantly reordering it.
         profileJob?.cancel()
         profileJob = serviceScope.launch {
             SettingsStore(this@ProxyService).backgroundProfile.collectLatest { saved ->
                 profile = saved.effective()
+                LifecycleDiagnostics.event(this@ProxyService, "profile=${profile.mode} stats_s=${profile.stats} pool_s=${profile.poolCheck} wake_requested=${profile.keepAwake}")
                 NativeProxy.setPoolCheckSeconds(profile.poolCheck)
                 releaseWakeLock()
                 if (profile.keepAwake) {
@@ -296,6 +400,7 @@ class ProxyService : Service() {
                 }
             }
         }
+        statsJob?.cancel()
         statsJob = serviceScope.launch {
             while (isActive) {
                 delay(if (BackgroundRuntime.activityVisible) STATS_UPDATE_MS else profile.stats * 1000L)
@@ -304,10 +409,15 @@ class ProxyService : Service() {
                         val now = android.os.SystemClock.elapsedRealtime()
                         if (lastHealthCheckMs == 0L || now - lastHealthCheckMs >= 60_000L) {
                             lastHealthCheckMs = now
+                            if (lastCheckpointMs == 0L || now - lastCheckpointMs >= 300_000L) {
+                                lastCheckpointMs = now
+                                LifecycleDiagnostics.checkpoint(this@ProxyService)
+                            }
                             if (NativeProxy.health() == 0 && (lastRecoveryMs == 0L || now - lastRecoveryMs >= 120_000L) && !stopInProgress) {
                                 lastRecoveryMs = now
+                                LifecycleDiagnostics.event(this@ProxyService, "native_health_dead")
                                 Log.w("TgWsProxy", "[WARN] Native listener stopped; requesting recovery")
-                                restartProxy()
+                                serviceScope.launch(Dispatchers.Main) { restartProxy("native_health") }
                                 continue
                             }
                         }
@@ -349,37 +459,37 @@ class ProxyService : Service() {
         }
     }
 
-    private fun restartProxy() {
-        if (stopInProgress || restartJob?.isActive == true) return
-        if (lastPort <= 0 || lastSecretKey.isEmpty()) {
-            Log.w(TAG, "Restart requested without saved proxy configuration")
+    private fun restartProxy(source: String) {
+        if (stopInProgress || destroyed || startInProgress || restartJob?.isActive == true) return
+        if (!LifecycleDiagnostics.wanted(this) || lastPort <= 0 || !ProxySecret.isValid(lastSecretKey)) {
+            LifecycleDiagnostics.event(this, "restart_rejected source=$source")
+            return
+        }
+        if (source == "native_health" && !LifecycleDiagnostics.reserveRecovery(this, source)) {
+            stopProxy("recovery_limit", clearWanted = false)
             return
         }
 
-        restartJob = serviceScope.launch {
-            Log.i(TAG, "Restarting proxy from notification")
+        restartJob = serviceScope.launch(Dispatchers.Main) {
+            LifecycleDiagnostics.event(this@ProxyService, "restart_begin source=$source")
+            _isStarting.value = true
             updateNotification(getString(R.string.notification_restarting), force = true)
-
             profileJob?.cancel()
             profileJob = null
             statsJob?.cancel()
             statsJob = null
-
-            requestNativeStop("restart")
+            withContext(Dispatchers.IO) { LifecycleDiagnostics.checkpoint(this@ProxyService) }
+            val stopped = requestNativeStop("restart")
             releaseWakeLock()
             updateRunningState(false)
             delay(350.milliseconds)
-
-            startProxy(
-                bindIp = lastBindIp,
-                port = lastPort,
-                ips = lastIps,
-                poolSize = lastPoolSize,
-                cfEnabled = lastCfEnabled,
-                cfPriority = lastCfPriority,
-                cfDomain = lastCfDomain,
-                secretKey = lastSecretKey
-            )
+            if (stopInProgress || destroyed || !LifecycleDiagnostics.wanted(this@ProxyService)) return@launch
+            if (!stopped) {
+                stopProxy("restart_stop_timeout", clearWanted = false)
+                return@launch
+            }
+            startProxy(lastBindIp, lastPort, lastIps, lastPoolSize, lastCfEnabled, lastCfPriority,
+                lastCfDomain, lastSecretKey, recovering = true)
         }
     }
 
@@ -409,18 +519,25 @@ class ProxyService : Service() {
         return "%.2fGB".format(bytes / (1024 * 1024 * 1024))
     }
 
-    private fun stopProxy() {
-        if (stopInProgress) return
+    private fun stopProxy(reason: String, clearWanted: Boolean) {
+        if (clearWanted) LifecycleDiagnostics.setWanted(this, false, reason)
+        if (stopInProgress || destroyed) return
         stopInProgress = true
+        startInProgress = false
+        _isStarting.value = false
+        LifecycleDiagnostics.event(this, "service_stop_requested reason=$reason desired=${LifecycleDiagnostics.wanted(this)}")
+        recoveryLoadJob?.cancel()
+        recoveryLoadJob = null
         restartJob?.cancel()
         restartJob = null
         profileJob?.cancel()
         profileJob = null
         statsJob?.cancel()
         statsJob = null
-        serviceScope.launch {
+        serviceScope.launch(Dispatchers.Main) {
             updateNotification(getString(R.string.notification_stopping), force = true)
-            requestNativeStop("stop")
+            withContext(Dispatchers.IO) { LifecycleDiagnostics.checkpoint(this@ProxyService) }
+            requestNativeStop(reason)
             releaseWakeLock()
             updateRunningState(false)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -433,30 +550,35 @@ class ProxyService : Service() {
         }
     }
 
-    private suspend fun requestNativeStop(reason: String): Boolean {
-        val completed = CompletableDeferred<Unit>()
-        Thread({
-            try {
-                synchronized(nativeLifecycleLock) { NativeProxy.stopProxy() }
-            } catch (e: Exception) {
-                Log.w(TAG, "StopProxy failed during $reason", e)
-            } finally {
-                completed.complete(Unit)
+    private fun stopOwnedNative(reason: String): Boolean {
+        return try {
+            synchronized(nativeLifecycleLock) {
+                if (nativeOwner === this) {
+                    val code = NativeProxy.stopProxy()
+                    nativeOwner = null
+                    if (code == 0 || code == -1) LifecycleDiagnostics.markStopped(this, reason)
+                    else { LifecycleDiagnostics.event(this, "native_stop_code=$code reason=$reason"); return false }
+                }
             }
+            true
+        } catch (e: Throwable) {
+            LifecycleDiagnostics.event(this, "native_stop_failed reason=$reason type=${e.javaClass.simpleName}")
+            false
+        }
+    }
+
+    private suspend fun requestNativeStop(reason: String): Boolean {
+        val completed = CompletableDeferred<Boolean>()
+        Thread({
+            completed.complete(stopOwnedNative(reason))
         }, "ProxyStop-$reason").apply {
             isDaemon = true
             start()
         }
 
-        val finished = withTimeoutOrNull(NATIVE_STOP_WAIT_MS.milliseconds) {
-            completed.await()
-            true
-        } ?: false
-
-        if (!finished) {
-            Log.w(TAG, "Native stop is still running after ${NATIVE_STOP_WAIT_MS}ms during $reason")
-        }
-        return finished
+        val finished = withTimeoutOrNull(NATIVE_STOP_WAIT_MS.milliseconds) { completed.await() }
+        if (finished == null) LifecycleDiagnostics.event(this, "native_stop_timeout reason=$reason")
+        return finished == true
     }
 
     /**
@@ -473,13 +595,14 @@ class ProxyService : Service() {
                 false
             }
             if (stopInProgress) return@launch
+            LifecycleDiagnostics.event(this@ProxyService, "task_removed keep=$keep")
             if (keep) {
                 taskRemoved = true
                 if (_isRunning.value) updateNotification(getString(R.string.alpha_background_active), force = true)
                 Log.i(TAG, "Task removed: keeping proxy service")
             } else {
                 UpdateInstaller.clearResume(this@ProxyService)
-                stopProxy()
+                stopProxy("task_removed", clearWanted = true)
             }
         }
     }
@@ -495,6 +618,7 @@ class ProxyService : Service() {
                 acquire(WAKELOCK_TIMEOUT_MS)
             }
             wakeStartedAt = android.os.SystemClock.elapsedRealtime()
+            LifecycleDiagnostics.event(this, "wakelock_acquired")
             Log.d(TAG, "WakeLock acquired (${WAKELOCK_TIMEOUT_MS / 60000}min)")
         } catch (e: Exception) {
             Log.w(TAG, "Failed to acquire WakeLock", e)
@@ -530,6 +654,7 @@ class ProxyService : Service() {
         if (wakeStartedAt != 0L) {
             wakeTotalMs += android.os.SystemClock.elapsedRealtime() - wakeStartedAt
             wakeStartedAt = 0L
+            LifecycleDiagnostics.event(this, "wakelock_released total_ms=$wakeTotalMs")
             Log.i("TgWsProxy", "WakeLock total ms=$wakeTotalMs")
         }
         try {
@@ -548,6 +673,7 @@ class ProxyService : Service() {
         _isRunning.value = isRunning
         if (!isRunning) {
             _isVerifiedRunning.value = false
+            _activeProxyUrl.value = null
         }
         ProxyTileService.requestSync(this)
     }
@@ -613,6 +739,22 @@ class ProxyService : Service() {
     }
 
     override fun onDestroy() {
+        LifecycleDiagnostics.event(this, "service_destroyed intentional=$stopInProgress desired=${LifecycleDiagnostics.wanted(this)}")
+        destroyed = true
+        stopInProgress = true
+        startInProgress = false
+        recoveryLoadJob?.cancel()
+        recoveryLoadJob = null
+        if (currentService === this) {
+            currentService = null
+            _serviceAlive.value = false
+            _isStarting.value = false
+            updateRunningState(false)
+        }
+        Thread({
+            LifecycleDiagnostics.checkpoint(this)
+            stopOwnedNative("service_destroyed")
+        }, "ProxyDestroyCleanup").apply { isDaemon = true; start() }
         restartJob?.cancel()
         restartJob = null
         profileJob?.cancel()
@@ -620,9 +762,6 @@ class ProxyService : Service() {
         statsJob?.cancel()
         statsJob = null
         releaseWakeLock()
-        if (_isRunning.value) {
-            updateRunningState(false)
-        }
         networkCallback?.let { try { (getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager).unregisterNetworkCallback(it) } catch (_: Exception) {} }
         networkCallback = null
         serviceScope.cancel()

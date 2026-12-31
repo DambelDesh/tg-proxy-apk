@@ -158,4 +158,9 @@
     <string name="alpha_show_background_notification">Уведомление в шторке</string>
     <string name="alpha_show_background_notification_hint">Изменить системные настройки уведомлений. Переключатель отражает состояние Android; фоновая служба требует системного уведомления.</string>
     <string name="alpha_background_active">Прокси работает в фоне</string>
+    <string name="invalid_proxy_secret">Некорректный секретный ключ. Проверьте его в настройках.</string>
+    <string name="export_report">Сохранить отчёт в файл</string>
+    <string name="export_report_subtitle">Полный диагностический отчёт (.txt)</string>
+    <string name="report_saved">Отчёт сохранён</string>
+    <string name="report_save_failed">Не удалось сформировать или сохранить отчёт</string>
 </resources>

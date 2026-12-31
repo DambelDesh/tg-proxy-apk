@@ -7,21 +7,45 @@ import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.first
 
 object ProxyController {
+    private val requestSequence = java.util.concurrent.atomic.AtomicLong(0L)
 
     suspend fun startFromSavedSettings(
         context: Context,
-        showInvalidPortToast: Boolean = false
+        showInvalidPortToast: Boolean = false,
+        recovering: Boolean = false
     ): Boolean {
+        if (recovering && (!LifecycleDiagnostics.allowsRecovery(context, "activity") || ProxyService.serviceAlive.value)) return false
+        val ticket = requestSequence.incrementAndGet()
+        return try {
+            val intent = buildStartIntent(context, showInvalidPortToast, recovering) ?: return false
+            if (requestSequence.get() != ticket) return false
+            if (recovering && (!LifecycleDiagnostics.wanted(context) || ProxyService.serviceAlive.value)) return false
+            ContextCompat.startForegroundService(context, intent)
+            ProxyTileService.requestSync(context)
+            true
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            LifecycleDiagnostics.event(context, "foreground_start_rejected recovery=$recovering type=${e.javaClass.simpleName}")
+            false
+        }
+    }
+
+    internal suspend fun buildStartIntent(
+        context: Context,
+        showInvalidPortToast: Boolean = false,
+        recovering: Boolean = false
+    ): Intent? {
         val settingsStore = SettingsStore(context)
         settingsStore.migrateLegacyDefaults()
         val portText = settingsStore.port.first()
         val port = portText.toIntOrNull()
-        if (port == null) {
+        if (port == null || port !in 1..65535) {
             if (showInvalidPortToast) {
                 Toast.makeText(context, context.getString(R.string.invalid_port), Toast.LENGTH_SHORT).show()
             }
             ProxyTileService.requestSync(context)
-            return false
+            return null
         }
 
         val bindIp = settingsStore.bindIp.first()
@@ -31,7 +55,12 @@ object ProxyController {
         val cfEnabled = settingsStore.cfproxyEnabled.first()
         val customCfDomainEnabled = settingsStore.customCfDomainEnabled.first()
         val customCfDomain = settingsStore.customCfDomain.first().trim()
-        val secretKey = ensureSecretKey(settingsStore)
+        val secretKey = settingsStore.ensureSecretKey(allowGenerate = !recovering)
+        if (secretKey == null) {
+            LifecycleDiagnostics.event(context, "start_rejected invalid_or_missing_secret")
+            if (showInvalidPortToast) Toast.makeText(context, context.getString(R.string.invalid_proxy_secret), Toast.LENGTH_SHORT).show()
+            return null
+        }
 
         val parsedIps = buildList {
             if (!isDcAuto) {
@@ -53,10 +82,9 @@ object ProxyController {
             }
         }.joinToString(",")
 
-        ContextCompat.startForegroundService(
-            context,
-            Intent(context, ProxyService::class.java).apply {
+        return Intent(context, ProxyService::class.java).apply {
                 action = ProxyService.ACTION_START
+                putExtra(ProxyService.EXTRA_RECOVERY, recovering)
                 putExtra(ProxyService.EXTRA_BIND_IP, bindIp)
                 putExtra(ProxyService.EXTRA_PORT, port)
                 putExtra(ProxyService.EXTRA_IPS, parsedIps)
@@ -68,30 +96,18 @@ object ProxyController {
                     if (customCfDomainEnabled && cfEnabled) customCfDomain else ""
                 )
                 putExtra(ProxyService.EXTRA_SECRET_KEY, secretKey)
-            }
-        )
-        ProxyTileService.requestSync(context)
-        return true
+        }
     }
 
     fun stop(context: Context) {
+        requestSequence.incrementAndGet()
+        LifecycleDiagnostics.setWanted(context, false, "manual_stop")
         context.startService(
             Intent(context, ProxyService::class.java).apply {
                 action = ProxyService.ACTION_STOP
             }
         )
         ProxyTileService.requestSync(context)
-    }
-
-    private suspend fun ensureSecretKey(settingsStore: SettingsStore): String {
-        val current = settingsStore.secretKey.first().trim()
-        if (isValidSecret(current)) {
-            return current
-        }
-
-        val generated = generateRandomSecret()
-        settingsStore.saveSecretKey(generated)
-        return generated
     }
 
     private fun MutableList<String>.appendDc(dc: Int, value: String) {
@@ -101,13 +117,4 @@ object ProxyController {
         }
     }
 
-    private fun generateRandomSecret(): String {
-        val bytes = ByteArray(16)
-        java.security.SecureRandom().nextBytes(bytes)
-        return bytes.joinToString("") { "%02x".format(it) }
-    }
-
-    private fun isValidSecret(value: String): Boolean {
-        return value.length == 32 && value.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }
-    }
 }

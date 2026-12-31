@@ -145,7 +145,24 @@ class SettingsStore(private val context: Context) {
     }
 
     suspend fun saveSecretKey(key: String) {
+        require(ProxySecret.isValid(key))
         context.dataStore.edit { it[Keys.SECRET_KEY] = key }
+    }
+
+    /** Serialize generation with other DataStore writes so two screens cannot generate different keys. */
+    suspend fun ensureSecretKey(allowGenerate: Boolean = true): String? {
+        var result: String? = null
+        context.dataStore.edit { preferences ->
+            val current = preferences[Keys.SECRET_KEY].orEmpty().trim()
+            if (ProxySecret.isValid(current)) {
+                result = current
+            } else if (current.isEmpty() && allowGenerate) {
+                val generated = ProxySecret.generate()
+                preferences[Keys.SECRET_KEY] = generated
+                result = generated
+            }
+        }
+        return result
     }
 
     suspend fun saveThemeMode(mode: String) {
@@ -237,7 +254,7 @@ class SettingsStore(private val context: Context) {
     suspend fun saveAll(isDcAuto: Boolean, dc1: String, dc2: String, dc3: String, dc4: String, dc5: String, dc203: String,
                         dc1m: String, dc2m: String, dc3m: String, dc4m: String, dc5m: String, dc203m: String,
                         isExperimental: Boolean, bindIp: String, port: String, poolSize: Int,
-                        cfproxyEnabled: Boolean, customCfDomainEnabled: Boolean, customCfDomain: String, secretKey: String) {
+                        cfproxyEnabled: Boolean, customCfDomainEnabled: Boolean, customCfDomain: String) {
         context.dataStore.edit {
             it[Keys.IS_DC_AUTO] = isDcAuto
             it[Keys.DC1] = dc1
@@ -259,7 +276,6 @@ class SettingsStore(private val context: Context) {
             it[Keys.CFPROXY_ENABLED] = cfproxyEnabled
             it[Keys.CUSTOM_CF_DOMAIN_ENABLED] = customCfDomainEnabled
             it[Keys.CUSTOM_CF_DOMAIN] = customCfDomain
-            it[Keys.SECRET_KEY] = secretKey
         }
     }
 }

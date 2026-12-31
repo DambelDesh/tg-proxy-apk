@@ -76,7 +76,9 @@ fun openTelegram(context: Context, url: String) {
 fun SettingsTab(settingsStore: SettingsStore) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val isRunning by ProxyService.isRunning.collectAsStateWithLifecycle()
+    val running by ProxyService.isRunning.collectAsStateWithLifecycle()
+    val starting by ProxyService.isStarting.collectAsStateWithLifecycle()
+    val isRunning = running || starting
 
     val isReady by settingsStore.isReady.collectAsStateWithLifecycle(initialValue = false)
     val isExperimental by settingsStore.isExperimentalMode.collectAsStateWithLifecycle(initialValue = false)
@@ -140,9 +142,7 @@ fun SettingsTab(settingsStore: SettingsStore) {
 
     LaunchedEffect(savedSecretKey) {
         if (savedSecretKey == "") {
-            val generated = generateRandomSecret()
-            secretKeyText = generated
-            settingsStore.saveSecretKey(generated)
+            settingsStore.ensureSecretKey()?.let { secretKeyText = it }
         } else if (savedSecretKey != "LOADING") {
             secretKeyText = savedSecretKey
         }
@@ -158,7 +158,7 @@ fun SettingsTab(settingsStore: SettingsStore) {
                 isDcAuto, dc1Text, dc2Text, dc3Text, dc4Text, dc5Text, dc203Text,
                 dc1mText, dc2mText, dc3mText, dc4mText, dc5mText, dc203mText,
                 experimentalMode, bindIpText, portText, selectedPoolSize,
-                cfEnabled, customCfDomainEnabled, customCfDomain, secretKeyText
+                cfEnabled, customCfDomainEnabled, customCfDomain
             )
         }
     }

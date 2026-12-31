@@ -47,6 +47,10 @@ fn runtime() -> &'static Runtime {
     })
 }
 
+fn valid_proxy_secret(value: &str) -> bool {
+    value.len() == 32 && value.as_bytes().iter().all(|b| b.is_ascii_hexdigit())
+}
+
 fn cstr_to_string(p: *const c_char) -> String {
     if p.is_null() {
         return String::new();
@@ -85,11 +89,12 @@ pub unsafe extern "C" fn StartProxy(
     cfproxy::clear_cfproxy_429_cooldowns();
     cfproxy::reset_cf_transport_policy();
 
-    if secret_str.len() == 32 {
-        if hex::decode(&secret_str).is_ok() {
-            *PROXY_SECRET.write() = secret_str.clone();
-        }
+    // Never silently keep a stale/default key if the provided key is invalid.
+    if !valid_proxy_secret(&secret_str) {
+        lwarn!("StartProxy rejected invalid secret");
+        return -4;
     }
+    *PROXY_SECRET.write() = secret_str;
 
     cfproxy::init_cfproxy_domains();
 
@@ -301,10 +306,7 @@ pub extern "C" fn SetProxyProtocol(v: c_int) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn SetSecret(c_secret: *const c_char) {
     let s = cstr_to_string(c_secret);
-    if s.len() != 32 {
-        return;
-    }
-    if hex::decode(&s).is_err() {
+    if !valid_proxy_secret(&s) {
         return;
     }
     *PROXY_SECRET.write() = s;
@@ -343,5 +345,19 @@ pub unsafe extern "C" fn FreeString(p: *mut c_char) {
     }
     unsafe {
         let _ = CString::from_raw(p);
+    }
+}
+
+#[cfg(test)]
+mod secret_validation_tests {
+    use super::valid_proxy_secret;
+
+    #[test]
+    fn only_exact_ascii_hex_is_accepted() {
+        assert!(valid_proxy_secret("0123456789abcdef0123456789ABCDEF"));
+        assert!(!valid_proxy_secret(""));
+        assert!(!valid_proxy_secret("dd0123456789abcdef0123456789abcdef"));
+        assert!(!valid_proxy_secret("0123456789abcdef0123456789abcdeg"));
+        assert!(!valid_proxy_secret("０１２３４５６７８９abcdef"));
     }
 }

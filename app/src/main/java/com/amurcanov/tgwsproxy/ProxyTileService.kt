@@ -12,6 +12,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 class ProxyTileService : TileService() {
@@ -23,11 +24,8 @@ class ProxyTileService : TileService() {
         super.onStartListening()
         listenJob?.cancel()
         listenJob = scope.launch {
-            ProxyService.isRunning.collectLatest { isRunning ->
-                renderTile(
-                    if (isRunning) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-                )
-            }
+            combine(ProxyService.isRunning, ProxyService.isStarting) { running, starting -> running || starting }
+                .collectLatest { active -> renderTile(if (active) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE) }
         }
         renderTile()
     }
@@ -43,7 +41,7 @@ class ProxyTileService : TileService() {
 
         val toggleAction: () -> Unit = {
             scope.launch {
-                val wasRunning = ProxyService.isRunning.value
+                val wasRunning = ProxyService.isRunning.value || ProxyService.isStarting.value
                 if (wasRunning) {
                     renderTile(Tile.STATE_INACTIVE)
                     ProxyController.stop(this@ProxyTileService)
@@ -76,7 +74,7 @@ class ProxyTileService : TileService() {
         qsTile?.apply {
             label = "Telegram WS Proxy"
             icon = Icon.createWithResource(this@ProxyTileService, R.drawable.ic_qs_proxy_t)
-            state = overrideState ?: if (ProxyService.isRunning.value) {
+            state = overrideState ?: if (ProxyService.isRunning.value || ProxyService.isStarting.value) {
                 Tile.STATE_ACTIVE
             } else {
                 Tile.STATE_INACTIVE

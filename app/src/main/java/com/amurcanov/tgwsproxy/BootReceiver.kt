@@ -27,10 +27,12 @@ class BootReceiver : BroadcastReceiver() {
             try {
                 val settingsStore = SettingsStore(appContext)
                 if (!settingsStore.autoStartOnBoot.first()) {
+                    LifecycleDiagnostics.setWanted(appContext, false, "boot_autostart_disabled")
                     Log.i(TAG, "Boot completed, autostart disabled")
                     return@launch
                 }
 
+                LifecycleDiagnostics.event(appContext, "boot_autostart_requested")
                 val started = ProxyController.startFromSavedSettings(
                     context = appContext,
                     showInvalidPortToast = false

@@ -52,6 +52,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import com.amurcanov.tgwsproxy.ui.AppUpdateDialog
 import com.amurcanov.tgwsproxy.ui.ConnectionTab
 import com.amurcanov.tgwsproxy.ui.FloatingToolbar
@@ -100,9 +101,17 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         BackgroundRuntime.activityVisible = true
+        LifecycleDiagnostics.event(this, "activity_started service_alive=${ProxyService.serviceAlive.value}")
+        lifecycleScope.launch {
+            if (!ProxyService.serviceAlive.value && LifecycleDiagnostics.wanted(this@MainActivity)) {
+                LifecycleDiagnostics.event(this@MainActivity, "foreground_recovery_considered")
+                ProxyController.startFromSavedSettings(this@MainActivity, recovering = true)
+            }
+        }
     }
     override fun onStop() {
         BackgroundRuntime.activityVisible = false
+        LifecycleDiagnostics.event(this, "activity_stopped service_alive=${ProxyService.serviceAlive.value}")
         super.onStop()
     }
 

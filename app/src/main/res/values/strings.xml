@@ -158,4 +158,9 @@
     <string name="alpha_show_background_notification">Show notification</string>
     <string name="alpha_show_background_notification_hint">Change Android notification settings. The switch reflects the system setting; Android requires a foreground service notification.</string>
     <string name="alpha_background_active">Proxy running in background</string>
+    <string name="invalid_proxy_secret">Invalid proxy secret. Check it in settings.</string>
+    <string name="export_report">Save report to file</string>
+    <string name="export_report_subtitle">Full diagnostic report (.txt)</string>
+    <string name="report_saved">Report saved</string>
+    <string name="report_save_failed">Could not generate or save report</string>
 </resources>

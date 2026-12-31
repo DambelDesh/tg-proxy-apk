@@ -4,6 +4,11 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
+import android.os.PowerManager
+import android.app.ActivityManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import com.amurcanov.tgwsproxy.LifecycleDiagnostics
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import com.amurcanov.tgwsproxy.NativeProxy
@@ -102,6 +107,9 @@ import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
 
 private const val AndroidForkRepoUrl = "https://github.com/amurcanov/tg-ws-proxy-android"
 private const val AndroidForkIssuesUrl = "https://github.com/amurcanov/tg-ws-proxy-android/issues"
@@ -161,7 +169,32 @@ fun InfoTab(settingsStore: SettingsStore) {
         updateLastError.isNotBlank() -> stringResource(R.string.update_last_check_failed)
         else -> stringResource(R.string.update_check_manually)
     }
-    // Generate the expanded report only on user request, not on recomposition.
+    // Generate reports in IO only on user request, not on recomposition.
+    suspend fun collectReport(): String = withContext(Dispatchers.IO) {
+        buildSupportReport(
+            port = savedPort, poolSize = savedPoolSize, cfEnabled = savedCfEnabled,
+            customCfDomainEnabled = savedCustomCfDomainEnabled, customCfDomain = savedCustomCfDomain,
+            logs = LogManager.logs.value, context = context, profile = profile,
+            keepAfterClose = keepAfterClose, autostart = autostart, autoUpdate = autoUpdate
+        )
+    }
+    val exportReport = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        if (uri != null) scope.launch {
+            try {
+                val report = collectReport()
+                withContext(Dispatchers.IO) {
+                    val stream = context.contentResolver.openOutputStream(uri, "wt")
+                        ?: throw java.io.IOException("No output stream")
+                    stream.bufferedWriter(Charsets.UTF_8).use { it.write(report) }
+                }
+                Toast.makeText(context, context.getString(R.string.report_saved), Toast.LENGTH_SHORT).show()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                Toast.makeText(context, context.getString(R.string.report_save_failed), Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
@@ -206,7 +239,7 @@ fun InfoTab(settingsStore: SettingsStore) {
 
             ExpandableSectionCard(
             title = stringResource(R.string.actions),
-            itemCount = stringResource(R.string.items_count, 4),
+            itemCount = stringResource(R.string.items_count, 5),
             expanded = actionsExpanded,
             onToggle = { actionsExpanded = !actionsExpanded },
             icon = {
@@ -242,15 +275,18 @@ fun InfoTab(settingsStore: SettingsStore) {
                     subtitle = stringResource(R.string.report_subtitle),
                     modifier = Modifier.weight(1f),
                     onClick = {
-                        val clipboard = context.getSystemService(ClipboardManager::class.java)
-                        val reportText = buildSupportReport(
-                            port = savedPort, poolSize = savedPoolSize, cfEnabled = savedCfEnabled,
-                            customCfDomainEnabled = savedCustomCfDomainEnabled, customCfDomain = savedCustomCfDomain,
-                            logs = LogManager.logs.value, context = context, profile = profile,
-                            keepAfterClose = keepAfterClose, autostart = autostart, autoUpdate = autoUpdate
-                        )
-                        clipboard?.setPrimaryClip(ClipData.newPlainText("TgWsProxy Report", reportText))
-                        Toast.makeText(context, context.getString(R.string.report_copied), Toast.LENGTH_SHORT).show()
+                        scope.launch {
+                            try {
+                                val reportText = collectReport()
+                                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                                clipboard?.setPrimaryClip(ClipData.newPlainText("TgWsProxy Report", reportText))
+                                Toast.makeText(context, context.getString(R.string.report_copied), Toast.LENGTH_SHORT).show()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                Toast.makeText(context, context.getString(R.string.report_save_failed), Toast.LENGTH_SHORT).show()
+                            }
+                        }
                     },
                     icon = {
                         Icon(
@@ -262,6 +298,22 @@ fun InfoTab(settingsStore: SettingsStore) {
                     }
                 )
             }
+
+            WideActionTile(
+                title = stringResource(R.string.export_report),
+                subtitle = stringResource(R.string.export_report_subtitle),
+                onClick = {
+                    exportReport.launch("tgwsproxy-report-${System.currentTimeMillis()}.txt")
+                },
+                icon = {
+                    Icon(
+                        imageVector = Icons.Default.Code,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
+            )
 
             WideActionTile(
                 title = stringResource(R.string.help),
@@ -1133,14 +1185,24 @@ private fun buildSupportReport(
         append(cfDomainLine)
         appendLine()
         appendLine()
-        val exits = context.getSharedPreferences("exit_diagnostics", Context.MODE_PRIVATE)
-        val exitTime = exits.getLong("last", 0)
-        if (exitTime > 0) appendLine("Previous process exit: reason=${exits.getInt("reason", -1)}, status=${exits.getInt("status", -1)}, PSS_KB=${exits.getLong("pss_kb", -1)}, RSS_KB=${exits.getLong("rss_kb", -1)}, time=$exitTime")
         val effective = profile.effective()
         appendLine("Report time (epoch ms): ${System.currentTimeMillis()}")
         appendLine("Background profile: ${effective.mode}; stats=${effective.stats}s; notification=${effective.notification}s; pool_check=${effective.poolCheck}s; WakeLock=${effective.keepAwake}")
         appendLine("Keep after close=$keepAfterClose; autostart=$autostart; auto_update=$autoUpdate")
-        appendLine("Proxy running=${ProxyService.isRunning.value}; verified=${ProxyService.isVerifiedRunning.value}")
+        appendLine("Proxy service_alive=${ProxyService.serviceAlive.value}; starting=${ProxyService.isStarting.value}; running=${ProxyService.isRunning.value}; verified=${ProxyService.isVerifiedRunning.value}")
+        appendLine("Native health (1=alive, 0=stopped, -1=transition): " + runCatching { NativeProxy.health() }.getOrNull())
+        appendLine("Actual WakeLock held=${ProxyService.wakeLockHeld()}")
+        val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+        appendLine("Power save=${pm.isPowerSaveMode}; interactive=${pm.isInteractive}")
+        if (Build.VERSION.SDK_INT >= 23) {
+            appendLine("Device idle=${pm.isDeviceIdleMode}; battery optimization exempt=${pm.isIgnoringBatteryOptimizations(context.packageName)}")
+        }
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        if (Build.VERSION.SDK_INT >= 28) appendLine("Background restricted=${am.isBackgroundRestricted}")
+        val memory = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(memory)
+        appendLine("RAM available_MB=${memory.availMem / (1024 * 1024)}; total_MB=${memory.totalMem / (1024 * 1024)}; low_memory=${memory.lowMemory}")
+        appendLine("Notification enabled=${androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()}")
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         if (Build.VERSION.SDK_INT >= 23) {
             val caps = cm.getNetworkCapabilities(cm.activeNetwork)
@@ -1153,7 +1215,9 @@ private fun buildSupportReport(
         appendLine(errorsBlock)
         appendLine()
         appendLine("Network diagnostics (last 256 events, epoch seconds; process-local):")
-        appendLine(runCatching { NativeProxy.getDiagnostics() }.getOrNull()?.ifBlank { "No events captured" } ?: "Unavailable")
+        appendLine(runCatching { NativeProxy.getDiagnostics() }.getOrNull()?.lineSequence()?.map(::safeDiagnosticLine)?.joinToString("\n")?.ifBlank { "No events captured" } ?: "Unavailable")
+        appendLine()
+        appendLine(LifecycleDiagnostics.report(context))
     }.trim()
 }
 

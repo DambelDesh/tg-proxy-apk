@@ -48,6 +48,8 @@ fun ConnectionTab(settingsStore: SettingsStore) {
     val context = LocalContext.current
     val isRunning by ProxyService.isRunning.collectAsStateWithLifecycle()
     val isVerifiedRunning by ProxyService.isVerifiedRunning.collectAsStateWithLifecycle()
+    val serviceStarting by ProxyService.isStarting.collectAsStateWithLifecycle()
+    val activeProxyUrl by ProxyService.activeProxyUrl.collectAsStateWithLifecycle()
 
     val isReady by settingsStore.isReady.collectAsStateWithLifecycle(initialValue = false)
 
@@ -74,39 +76,29 @@ fun ConnectionTab(settingsStore: SettingsStore) {
 
     // Auto-generate secret if empty
     LaunchedEffect(savedSecretKey) {
-        if (savedSecretKey == "") {
-            val bytes = ByteArray(16)
-            java.security.SecureRandom().nextBytes(bytes)
-            val generated = bytes.joinToString("") { "%02x".format(it) }
-            scope.launch { settingsStore.saveSecretKey(generated) }
-        }
+        if (savedSecretKey == "") settingsStore.ensureSecretKey()
     }
 
     var isStarting by remember { mutableStateOf(false) }
     val statusText = when {
         isVerifiedRunning -> stringResource(R.string.status_connected)
-        isStarting || isRunning -> stringResource(R.string.status_connecting)
+        isStarting || serviceStarting || isRunning -> stringResource(R.string.status_connecting)
         else -> stringResource(R.string.status_disconnected)
     }
 
-    LaunchedEffect(isRunning, isVerifiedRunning) {
-        if (isVerifiedRunning || !isRunning) {
-            isStarting = false
-        }
+    LaunchedEffect(isRunning, isVerifiedRunning, serviceStarting) {
+        if (isVerifiedRunning || serviceStarting || !isRunning) isStarting = false
     }
 
     val port = savedPort.toIntOrNull() ?: 1443
-    val secretForUrl = remember(savedSecretKey) {
-        val raw = savedSecretKey.trim()
-        if (raw.isNotEmpty() && raw != "LOADING") raw else "00000000000000000000000000000000"
-    }
+    val secretForUrl = savedSecretKey.trim().takeIf { com.amurcanov.tgwsproxy.ProxySecret.isValid(it) }
     val bindIp = savedBindIp.trim().takeIf { it.isNotEmpty() } ?: "127.0.0.1"
-    val proxyUrl = "https://t.me/proxy?server=$bindIp&port=$port&secret=dd$secretForUrl"
+    val proxyUrl = activeProxyUrl ?: secretForUrl?.let { "https://t.me/proxy?server=$bindIp&port=$port&secret=dd$it" }.orEmpty()
     
     var applyMode by rememberSaveable { mutableStateOf("packages") }
 
     val connectAction = {
-        if (!isRunning && !isStarting) {
+        if (!isRunning && !isStarting && !serviceStarting) {
             isStarting = true
             scope.launch {
                 val started = ProxyController.startFromSavedSettings(
@@ -121,12 +113,12 @@ fun ConnectionTab(settingsStore: SettingsStore) {
     }
 
     val disconnectAction = {
-        if (isRunning || isStarting) {
+        if (isRunning || isStarting || serviceStarting) {
             ProxyController.stop(context)
         }
     }
 
-    val isActiveVisual = isRunning || isStarting
+    val isActiveVisual = isRunning || isStarting || serviceStarting
     val logoScale by animateFloatAsState(
         targetValue = if (isActiveVisual) 1.12f else 0.94f,
         animationSpec = tween(durationMillis = 650, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)),
@@ -249,7 +241,7 @@ fun ConnectionTab(settingsStore: SettingsStore) {
                                     openTelegram(context, proxyUrl)
                                 }
                             },
-                            enabled = isRunning,
+                            enabled = isVerifiedRunning && activeProxyUrl != null,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(52.dp),
@@ -292,6 +284,7 @@ fun ConnectionTab(settingsStore: SettingsStore) {
                         )
 
                         Surface(
+                            enabled = proxyUrl.isNotEmpty(),
                             onClick = {
                                 val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                                 cb.setPrimaryClip(android.content.ClipData.newPlainText("Proxy", proxyUrl))

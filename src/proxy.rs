@@ -874,19 +874,24 @@ pub async fn bridge_ws<R, W>(
     let cancel_ping = cancel.clone();
     let cancel_token_ping = cancel_token.clone();
     let ping_task = tokio::spawn(async move {
-        let mut interval = tokio::time::interval(BRIDGE_PING_INTERVAL);
-        interval.tick().await;
+        // Re-evaluate the exact idle deadline rather than a coarse interval that
+        // could miss the first tick and postpone the ping for another entire period.
+        let mut deadline = tokio::time::Instant::now() + BRIDGE_PING_INTERVAL;
         loop {
             tokio::select! {
                 _ = cancel_token_ping.cancelled() => return,
                 _ = cancel_ping.notified() => return,
-                _ = interval.tick() => {
+                _ = tokio::time::sleep_until(deadline) => {
                     let idle = la_ping.lock().await.elapsed();
-                    if idle > BRIDGE_PING_INTERVAL {
+                    let remaining = BRIDGE_PING_INTERVAL.saturating_sub(idle);
+                    if remaining.is_zero() {
                         if ws_ping.send_ping().await.is_err() {
                             cancel_ping.notify_waiters();
                             return;
                         }
+                        deadline = tokio::time::Instant::now() + BRIDGE_PING_INTERVAL;
+                    } else {
+                        deadline = tokio::time::Instant::now() + remaining;
                     }
                 }
             }
@@ -1664,7 +1669,9 @@ async fn serve_core<R, W>(
     let proto = LittleEndian::read_u32(proto_tag);
     if !valid_proto(proto) {
         STATS.connections_bad.fetch_add(1, Ordering::Relaxed);
-        lwarn!("[{}] bad handshake (wrong secret or proto)", label);
+        if let Some(summary) = crate::diagnostics::bad_handshake() {
+            lwarn!("{}", summary);
+        }
         return;
     }
 
